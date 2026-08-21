@@ -461,6 +461,28 @@ For question types "read_pictogram", "read_chart", "read_scratch", "debug_scratc
 - For "read_scratch" and "debug_scratch": kind must be "scratch_blocks", prompt has one block per line (newline-separated), indented lines inside C-blocks, "end" closes C-blocks
 - For "grid_trace": kind must be "grid_path", prompt has rows, cols, start, end, and path (row:col pairs)
 
+## Using AI Images in Questions (Computing/ICT papers)
+
+When the subject or chapter content covers any of the topics below, you MUST include at least 2–3 questions with an "image" field using the appropriate AI image kind. Do NOT write a purely text-based question when a visual would make it clearer and more exam-appropriate.
+
+| Topic in chapter content | Image kind to use |
+|---|---|
+| Input devices, output devices, types of computers | device_identification |
+| Standalone vs networked computers | standalone_vs_networked |
+| Wired vs wireless connections, network types | wired_vs_wireless |
+| Network diagrams, routers, switches, servers | network_diagram or network_diagram_labeled |
+| BBC micro:bit components | microbit_device |
+| Algorithms, flowcharts, sequence/selection | flowchart |
+| Scratch programming, loops, conditionals | scratch_blocks_ai |
+| MakeCode, micro:bit programming | makecode_blocks_ai |
+| Data collection forms, checkboxes, input fields | electronic_form |
+
+**How to write image questions:**
+- Instead of "Name three input devices" → write "Look at the devices shown. Label each device and state whether it is an input or output device." + device_identification image
+- Instead of "What is a standalone computer?" → write "Look at the setups shown. Tick the box next to the standalone computer." + standalone_vs_networked image
+- Instead of "Describe a flowchart for making tea" → write "The flowchart shows the steps for making tea. Answer the questions below." + flowchart image
+- A question WITH an image is always preferred over a purely text-based question for these topics
+
 ## Rules
 - Questions must be based ONLY on the provided chapter content
 - Use clear, age-appropriate language for ${input.grade} students
@@ -472,6 +494,7 @@ For question types "read_pictogram", "read_chart", "read_scratch", "debug_scratc
 - Answer key must be complete and accurate
 - Question numbers restart at 1 within each section
 - For image question types, the "image" field is REQUIRED — never omit it
+- For Computing/ICT papers, include AI images in at least 2–3 questions (see table above)
 - Pictogram/chart data in the image prompt must be based on the chapter content
 - Scratch block prompts must use real Scratch block names (move, turn, repeat, etc.)
 - Grid path coordinates use 1-indexed row:col format
