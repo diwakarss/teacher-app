@@ -232,7 +232,7 @@ function questionTypeExamples(type: QuestionType): string {
     case 'fill_blank_word_bank':
       return `Provide a word bank (array in "options" field) with one extra distractor word. Each question has a blank. Answer: the correct word from the bank.`;
     case 'true_false':
-      return `Each question: a factual statement. Answer: "True" or "False".`;
+      return `Each question: a factual statement. Set "answerLines": 0 (the renderer shows True/False boxes automatically). Answer: "True" or "False".`;
     case 'complete_paragraph':
       return `One paragraph with multiple blanks. "options" field has the word bank. Answer: list of words in order.`;
     case 'classify':
@@ -240,7 +240,7 @@ function questionTypeExamples(type: QuestionType): string {
     case 'comparison_table':
       return `"tableHeaders" lists column headers (e.g. ["Feature", "Item A", "Item B"]). "tableRows" has partially filled rows for students to complete. Answer: completed table.`;
     case 'match':
-      return `"items" is an array of "A - B" pairs. Left column and right column should be shuffled. Answer: correct pairings.`;
+      return `Generate ONE question with the question text as the instruction (e.g. "Match the computing terms in Column A with the correct descriptions in Column B"). The "items" field MUST be an array of "Term - Description" strings (one per mark), e.g. ["CPU - The brain of the computer", "RAM - Temporary memory"]. Shuffle only Column B order in your mind but keep items as "A - B" pairs. Answer: correct pairings as "1-c, 2-a, ..." format.`;
     case 'short_answer':
       return `Each question requires a 1-3 sentence answer. Set "answerLines": 3.`;
     case 'long_answer':

@@ -489,11 +489,12 @@ function PrintQuestion({
   prefix: string;
 }) {
   const isMcq = question.type === 'mcq';
-  const isWordBank =
-    question.type === 'fill_blank_word_bank' || question.type === 'complete_paragraph';
+  const isTrueFalse = question.type === 'true_false';
   const isMatch = question.type === 'match';
 
   const letters = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const matchItems = question.items ?? [];
+  const matchRowCount = matchItems.length > 0 ? matchItems.length : question.marks;
 
   return (
     <div className="question">
@@ -514,31 +515,30 @@ function PrintQuestion({
           </ul>
         )}
 
-        {isWordBank && question.options && (
-          <div className="word-bank">
-            <div className="word-bank-title">Word Bank:</div>
-            <div className="word-bank-words">
-              {question.options.map((w, i) => (
-                <span key={i}>{w}</span>
-              ))}
-            </div>
+        {isTrueFalse && (
+          <div style={{ display: 'flex', gap: '12pt', marginTop: '4pt' }}>
+            <span style={{ border: '1px solid #000', padding: '1pt 8pt', fontSize: '10pt' }}>True</span>
+            <span style={{ border: '1px solid #000', padding: '1pt 8pt', fontSize: '10pt' }}>False</span>
           </div>
         )}
 
-        {isMatch && question.items && (
+        {isMatch && (
           <table className="match-table">
             <thead>
               <tr>
+                <th style={{ width: '24pt' }}>#</th>
                 <th>Column A</th>
                 <th>Column B</th>
               </tr>
             </thead>
             <tbody>
-              {question.items.map((item, i) => {
-                const parts = item.split(/\s*[-–—]\s*/);
+              {Array.from({ length: matchRowCount }).map((_, i) => {
+                const item = matchItems[i] ?? '';
+                const parts = item.split(/\s*[-–—:]\s*/);
                 return (
                   <tr key={i}>
-                    <td>{parts[0] || item}</td>
+                    <td style={{ textAlign: 'center', color: '#555' }}>{i + 1}.</td>
+                    <td>{parts[0] || ''}</td>
                     <td>{parts[1] || ''}</td>
                   </tr>
                 );
@@ -547,7 +547,7 @@ function PrintQuestion({
           </table>
         )}
 
-        {!isMcq && !isWordBank && !isMatch && question.items && question.items.length > 0 && (
+        {!isMcq && !isMatch && question.items && question.items.length > 0 && (
           <div className="classify-items">
             {question.items.map((item, i) => (
               <span key={i} className="classify-item">{item}</span>
@@ -589,7 +589,7 @@ function PrintQuestion({
           </table>
         )}
 
-        {question.answerLines && question.answerLines > 0 && (
+        {!isTrueFalse && question.answerLines && question.answerLines > 0 && (
           <div className="answer-lines">
             {Array.from({ length: question.answerLines }).map((_, i) => (
               <div key={i} className="answer-line" />
@@ -611,6 +611,12 @@ function PrintSection({
   isLast: boolean;
 }) {
   const marksNote = `(${section.count} × ${section.marksEach} = ${section.totalMarks} marks)`;
+  const isWordBankSection =
+    section.questionType === 'fill_blank_word_bank' ||
+    section.questionType === 'complete_paragraph';
+  const wordBankOptions = isWordBankSection
+    ? (section.questions[0]?.options ?? [])
+    : [];
 
   return (
     <div style={{ marginBottom: '12pt' }}>
@@ -620,6 +626,15 @@ function PrintSection({
       </div>
       {section.instructions && (
         <div className="section-instructions">{section.instructions}</div>
+      )}
+      {/* Word bank once per section */}
+      {isWordBankSection && wordBankOptions.length > 0 && (
+        <div className="word-bank">
+          <div className="word-bank-title">Word Bank:</div>
+          <div className="word-bank-words">
+            {wordBankOptions.map((w, i) => <span key={i}>{w}</span>)}
+          </div>
+        </div>
       )}
       {section.questions.map(q => (
         <PrintQuestion key={q.number} question={q} prefix={prefix} />
