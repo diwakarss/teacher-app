@@ -51,12 +51,24 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
 // ── Image support ───────────────────────────────────────────────────────────
 
 export type ImageKind =
-  | 'pictogram'       // Programmatic SVG — picture graph with icons
-  | 'bar_chart'       // Programmatic SVG — vertical/horizontal bar chart
-  | 'number_line'     // Programmatic SVG — number line with markers
-  | 'tally_chart'     // Programmatic SVG — tally marks table
-  | 'scratch_blocks'  // Programmatic SVG — Scratch coding blocks
-  | 'grid_path';      // Programmatic SVG — grid with colored path cells
+  // ── SVG (programmatic, client-side) ───────────────────────────────────────
+  | 'pictogram'              // Picture graph with icons
+  | 'bar_chart'              // Vertical/horizontal bar chart
+  | 'number_line'            // Number line with markers
+  | 'tally_chart'            // Tally marks table
+  | 'scratch_blocks'         // Scratch coding blocks
+  | 'grid_path'              // Grid with colored path cells
+  // ── AI (OpenAI gpt-image-1, server-side) ──────────────────────────────────
+  | 'network_diagram'        // Wired network with blank labels for students to fill
+  | 'network_diagram_labeled'// Wired network with device names already visible
+  | 'microbit_device'        // BBC micro:bit with arrow pointing to a component
+  | 'device_identification'  // Multiple devices shown for students to identify
+  | 'standalone_vs_networked'// Three setups: standalone, wired, wireless
+  | 'electronic_form'        // A digital form UI (checkboxes + text input)
+  | 'makecode_blocks_ai'     // MakeCode block coding diagram
+  | 'scratch_blocks_ai'      // Scratch blocks (AI-rendered, for complex layouts)
+  | 'flowchart'              // Algorithm flowchart (START/END ovals, process rectangles, decision diamonds)
+  | 'wired_vs_wireless';     // Two panels: wired vs wireless connection comparison
 
 export interface QuestionImage {
   kind: ImageKind;
@@ -266,6 +278,67 @@ Ask about the path, direction changes, or have students write the algorithm that
   }
 }
 
+// ── AI image kind instructions ───────────────────────────────────────────────
+// Used in the main prompt to tell Claude about AI-generated image options.
+// These are ImageKind values embedded in FlexibleQuestion.image — not QuestionType values.
+
+export const AI_IMAGE_KIND_INSTRUCTIONS = `
+## AI-generated image kinds (use in the "image" field of any question)
+
+For Computing questions that need device or coding diagrams, use these image kinds.
+The "prompt" field encodes key=value substitutions separated by semicolons.
+
+### network_diagram
+Wired network with blank label boxes for students to fill.
+prompt format: "DEVICE_COUNT=3; DEVICE_LIST=desktop computer, laptop, printer"
+Use for: "Identify the devices in this network" questions. Set answerLines: 0.
+
+### network_diagram_labeled
+Wired network with device names already visible (for reference questions).
+prompt format: "DEVICE_COUNT=3; DEVICE_LIST=desktop computer, printer, laptop"
+
+### microbit_device
+BBC micro:bit board with arrow pointing to a component; blank box for student answer.
+prompt format: "TARGET_COMPONENT=button A"
+Valid components: button A, button B, LED display, edge connector, USB port, compass, accelerometer, thermometer, microphone, speaker.
+Use for: "Name the indicated component" questions. Set answerLines: 1.
+
+### device_identification
+Multiple computing devices side-by-side with blank boxes below each.
+prompt format: "DEVICE_COUNT=3; DEVICE_DESCRIPTIONS=desktop computer with monitor and keyboard, inkjet printer with paper tray, laptop with open screen"
+Use for: "Identify and name these devices" questions. Set answerLines: 0.
+
+### standalone_vs_networked
+Three setups (standalone, wired-network, wireless-network) with tick boxes.
+prompt format: "" (no substitutions needed)
+Use for: "Tick the standalone device" questions. Set answerLines: 0.
+
+### electronic_form
+A simple digital form with checkboxes and a text input.
+prompt format: "QUESTION_TEXT=What stationery do you have?; OPTION_COUNT=4; OPTION_LIST=Pencils, Crayons, Ruler, Eraser; FIELD_LABEL=How many pencils do you have?"
+Use for: data types questions (categorical vs discrete). Set answerLines: 2.
+
+### makecode_blocks_ai
+MakeCode micro:bit block coding diagram.
+prompt format: "BLOCK_SEQUENCE=on button A pressed\\n  set num1 to 15\\n  if num1 = 15 then\\n    show string Hello"
+Use \\n for newlines, 2-space indent for nesting. Set answerLines: 2.
+
+### scratch_blocks_ai
+Scratch block coding diagram (AI-rendered, for complex sequences).
+prompt format: "BLOCK_SEQUENCE=when green flag clicked\\nrepeat 4\\n  move 100 steps\\n  turn right 90 degrees"
+Use \\n for newlines, 2-space indent for nesting. Set answerLines: 2.
+
+### flowchart
+Algorithm flowchart with standard symbols (oval=terminal, rectangle=process, diamond=decision).
+prompt format: "FLOWCHART_STEPS=START → Process: Get a number → Decision: Is number > 10? → Yes: Process: Print Big → END; No: Process: Print Small → END"
+Use for: algorithm tracing, predict-the-output, complete-the-flowchart questions. Set answerLines: 2.
+
+### wired_vs_wireless
+Two panels (a. wired connection, b. wireless connection) with blank answer boxes.
+prompt format: "" (no substitutions needed)
+Use for: "Identify the type of connection" or "Tick the wireless setup" questions. Set answerLines: 0.
+`;
+
 export function buildQuestionPaperPrompt(input: QuestionPaperPromptInput): string {
   const chaptersText = input.chaptersContent
     .map((c) => `### ${c.name}\n${c.content.slice(0, 20000)}`)
@@ -311,6 +384,8 @@ export function buildQuestionPaperPrompt(input: QuestionPaperPromptInput): strin
   };
 
   return `You are an experienced Cambridge curriculum examiner for primary school (Grades 2-4). Generate a structured question paper based on the provided chapter content.
+
+${AI_IMAGE_KIND_INSTRUCTIONS}
 
 ## Paper Information
 - **School**: ${input.schoolName || 'Delhi Public School Bangalore East'}
