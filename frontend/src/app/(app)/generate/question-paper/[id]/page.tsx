@@ -22,12 +22,17 @@ import {
   FileText,
   Loader2,
   AlertCircle,
+  Printer,
+  FileDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useGenerationStore } from '@/stores/generation-store';
+import { subjectService } from '@/services/subject-service';
+import { classService } from '@/services/class-service';
 import { QuestionPaperPreview } from '@/components/generation/question-paper-preview';
 import { LessonPlanCardSkeleton } from '@/components/ui/loading-skeleton';
 import { exportQuestionPaperPdf } from '@/lib/pdf-export';
+import { exportToDocx } from '@/lib/docx-export';
 
 export default function QuestionPaperDetailPage() {
   const router = useRouter();
@@ -62,6 +67,34 @@ export default function QuestionPaperDetailPage() {
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
+    }
+  };
+
+  const handleExportDocx = async () => {
+    if (!currentQuestionPaper) return;
+    try {
+      let subjectName = '';
+      let className = '';
+      const subject = await subjectService.getById(currentQuestionPaper.subjectId);
+      if (subject) {
+        subjectName = subject.name;
+        const cls = await classService.getById(subject.classId);
+        if (cls) className = cls.name;
+      }
+      await exportToDocx({
+        name: currentQuestionPaper.name,
+        subjectName,
+        className,
+        duration: currentQuestionPaper.duration,
+        totalMarks: currentQuestionPaper.totalMarks,
+        template: currentQuestionPaper.template,
+        sections: currentQuestionPaper.parsedSections,
+        answerKey: currentQuestionPaper.parsedAnswerKey,
+      });
+      toast.success('Word document downloaded');
+    } catch (e) {
+      toast.error('Failed to export Word document');
+      console.error(e);
     }
   };
 
@@ -212,6 +245,17 @@ export default function QuestionPaperDetailPage() {
           </div>
         </div>
         <div className="flex gap-2">
+          <Button
+            variant="default"
+            onClick={() => window.open(`/print/question-paper/${id}`, '_blank')}
+          >
+            <Printer className="mr-2 h-4 w-4" />
+            Print
+          </Button>
+          <Button variant="outline" onClick={handleExportDocx}>
+            <FileDown className="mr-2 h-4 w-4" />
+            Word
+          </Button>
           <Button variant="outline" onClick={handleExportPdf}>
             <Download className="mr-2 h-4 w-4" />
             PDF

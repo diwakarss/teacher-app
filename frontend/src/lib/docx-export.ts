@@ -1,0 +1,431 @@
+import {
+  Document,
+  Packer,
+  Paragraph,
+  TextRun,
+  Table,
+  TableRow,
+  TableCell,
+  ImageRun,
+  HeadingLevel,
+  AlignmentType,
+  BorderStyle,
+  WidthType,
+  ShadingType,
+  convertInchesToTwip,
+  LevelFormat,
+} from 'docx';
+import type {
+  IBorderOptions,
+  ITableBordersOptions,
+  ITableCellBorders,
+} from 'docx';
+import type { PaperSection, FlexibleQuestion } from './prompts/question-paper-prompt';
+
+interface ExportPaperInput {
+  name: string;
+  subjectName: string;
+  className: string;
+  duration: number;
+  totalMarks: number;
+  template: string;
+  sections: PaperSection[];
+  answerKey: Array<{ questionNumber: string; answer: string }>;
+}
+
+// ── Border helpers ───────────────────────────────────────────────────────────
+
+const BORDER_SOLID: IBorderOptions = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+const BORDER_NONE: IBorderOptions = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+
+const TABLE_BORDERS_SOLID: ITableBordersOptions = {
+  top: BORDER_SOLID, bottom: BORDER_SOLID, left: BORDER_SOLID, right: BORDER_SOLID,
+  insideHorizontal: BORDER_SOLID, insideVertical: BORDER_SOLID,
+};
+const TABLE_BORDERS_NONE: ITableBordersOptions = {
+  top: BORDER_NONE, bottom: BORDER_NONE, left: BORDER_NONE, right: BORDER_NONE,
+  insideHorizontal: BORDER_NONE, insideVertical: BORDER_NONE,
+};
+const CELL_BORDERS_NONE: ITableCellBorders = {
+  top: BORDER_NONE, bottom: BORDER_NONE, left: BORDER_NONE, right: BORDER_NONE,
+};
+const CELL_BORDERS_SOLID: ITableCellBorders = {
+  top: BORDER_SOLID, bottom: BORDER_SOLID, left: BORDER_SOLID, right: BORDER_SOLID,
+};
+
+// ── Text helpers ─────────────────────────────────────────────────────────────
+
+const SECTION_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const OPT_LETTERS = ['a', 'b', 'c', 'd', 'e', 'f'];
+
+function t(text: string, bold = false, size = 22, color?: string, italics = false): TextRun {
+  return new TextRun({ text, bold, size, color, italics });
+}
+
+function spacer(after = 80): Paragraph {
+  return new Paragraph({ spacing: { after }, children: [] });
+}
+
+function hr(): Paragraph {
+  return new Paragraph({
+    border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: '000000', space: 4 } },
+    spacing: { after: 80 },
+    children: [],
+  });
+}
+
+// ── Image helpers ────────────────────────────────────────────────────────────
+
+function b64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function fetchBytes(path: string): Promise<Uint8Array | null> {
+  try {
+    const res = await fetch(path);
+    if (!res.ok) return null;
+    return new Uint8Array(await res.arrayBuffer());
+  } catch { return null; }
+}
+
+function pngSize(bytes: Uint8Array): { w: number; h: number } {
+  const v = new DataView(bytes.buffer);
+  return { w: v.getUint32(16, false), h: v.getUint32(20, false) };
+}
+
+function imageRun(bytes: Uint8Array, widthPx: number): ImageRun {
+  const { w, h } = pngSize(bytes);
+  return new ImageRun({
+    data: bytes,
+    transformation: { width: widthPx, height: Math.round(widthPx * h / w) },
+    type: 'png',
+  });
+}
+
+// ── Question renderer ────────────────────────────────────────────────────────
+
+type DocChild = Paragraph | Table;
+
+function renderQuestion(
+  q: FlexibleQuestion,
+  letter: string,
+  qType: string,
+  imageMap: Map<string, Uint8Array>,
+): DocChild[] {
+  const out: DocChild[] = [];
+  const marksLabel = `  (${q.marks} mark${q.marks !== 1 ? 's' : ''})`;
+  const imgBytes = imageMap.get(`${letter}${q.number}`);
+
+  out.push(new Paragraph({
+    spacing: { before: 100, after: 60 },
+    children: [
+      t(`${letter}${q.number}. `, true, 22),
+      t(q.text),
+      t(marksLabel, false, 20, '666666', true),
+    ],
+  }));
+
+  // Image
+  if (imgBytes) {
+    out.push(new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 60, after: 60 },
+      children: [imageRun(imgBytes, 320)],
+    }));
+  } else if (q.image) {
+    out.push(new Paragraph({
+      spacing: { after: 60 },
+      children: [t(`[Image: ${q.image.alt}]`, false, 20, '888888', true)],
+    }));
+  }
+
+  // MCQ options
+  if (qType === 'mcq' && q.options?.length) {
+    q.options.forEach((opt, i) => {
+      out.push(new Paragraph({
+        indent: { left: convertInchesToTwip(0.3) },
+        spacing: { after: 40 },
+        children: [t(`(${OPT_LETTERS[i]}) ${opt}`)],
+      }));
+    });
+  }
+
+  // Match table
+  if (qType === 'match' && q.items?.length) {
+    out.push(new Table({
+      width: { size: 80, type: WidthType.PERCENTAGE },
+      borders: TABLE_BORDERS_SOLID,
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'DDDDDD' }, children: [new Paragraph({ children: [t('Column A', true, 20)] })] }),
+            new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'DDDDDD' }, children: [new Paragraph({ children: [t('Column B', true, 20)] })] }),
+          ],
+        }),
+        ...q.items.map(item => {
+          const [a, b = ''] = item.split(/\s*[-–]\s*/, 2);
+          return new TableRow({
+            children: [
+              new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(a.trim())] })] }),
+              new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(b.trim())] })] }),
+            ],
+          });
+        }),
+      ],
+    }));
+    out.push(spacer(60));
+  }
+
+  // Comparison table
+  if (qType === 'comparison_table' && q.tableHeaders?.length) {
+    out.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: TABLE_BORDERS_SOLID,
+      rows: [
+        new TableRow({
+          children: q.tableHeaders.map(h => new TableCell({
+            borders: CELL_BORDERS_SOLID,
+            shading: { type: ShadingType.SOLID, color: 'DDDDDD' },
+            children: [new Paragraph({ children: [t(h, true, 20)] })],
+          })),
+        }),
+        ...(q.tableRows ?? []).map((row: unknown) => {
+          const cells = Array.isArray(row) ? row.map(String)
+            : typeof row === 'object' && row !== null ? Object.values(row as Record<string, unknown>).map(String)
+            : [String(row)];
+          return new TableRow({
+            children: cells.map(c => new TableCell({
+              borders: CELL_BORDERS_SOLID,
+              children: [new Paragraph({ children: [t(c || '___________')] })],
+            })),
+          });
+        }),
+      ],
+    }));
+    out.push(spacer(60));
+  }
+
+  // Answer lines
+  if (q.answerLines && q.answerLines > 0) {
+    for (let i = 0; i < q.answerLines; i++) {
+      out.push(new Paragraph({
+        border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: '999999', space: 2 } },
+        spacing: { before: 60, after: 60 },
+        children: [t('')],
+      }));
+    }
+  }
+
+  return out;
+}
+
+// ── Main export ──────────────────────────────────────────────────────────────
+
+export async function exportToDocx(input: ExportPaperInput): Promise<void> {
+  const templateLabel = (
+    input.template === 'mtpt' ? 'Mid Term Progression Test (MTPT)' :
+    input.template === 'final' ? 'Final Examination' :
+    input.template === 'unit' ? 'Unit Test' :
+    input.template.toUpperCase()
+  );
+
+  // Build image map
+  const imageMap = new Map<string, Uint8Array>();
+  for (let si = 0; si < input.sections.length; si++) {
+    const letter = SECTION_LETTERS[si] ?? `S${si + 1}`;
+    for (const q of input.sections[si].questions) {
+      if (q.image?.base64Data) {
+        try { imageMap.set(`${letter}${q.number}`, b64ToUint8Array(q.image.base64Data)); }
+        catch { /* skip */ }
+      }
+    }
+  }
+
+  const [dpsBytes, camBytes] = await Promise.all([
+    fetchBytes('/logos/dps-logo.png'),
+    fetchBytes('/logos/cambridge-logo.png'),
+  ]);
+
+  const children: DocChild[] = [];
+
+  // ── Header: logos + school name ───────────────────────────────────────────
+  const logoCells: TableCell[] = [];
+  if (dpsBytes) {
+    logoCells.push(new TableCell({
+      borders: CELL_BORDERS_NONE,
+      width: { size: 15, type: WidthType.PERCENTAGE },
+      children: [new Paragraph({ children: [imageRun(dpsBytes, 65)] })],
+    }));
+  }
+  logoCells.push(new TableCell({
+    borders: CELL_BORDERS_NONE,
+    children: [
+      new Paragraph({ alignment: AlignmentType.CENTER, children: [t('Delhi Public School, Bangalore East', true, 28)] }),
+      new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 0 }, children: [t('Cambridge Primary', false, 22)] }),
+    ],
+  }));
+  if (camBytes) {
+    logoCells.push(new TableCell({
+      borders: CELL_BORDERS_NONE,
+      width: { size: 20, type: WidthType.PERCENTAGE },
+      children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [imageRun(camBytes, 100)] })],
+    }));
+  }
+
+  children.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, borders: TABLE_BORDERS_NONE, rows: [new TableRow({ children: logoCells })] }));
+  children.push(hr());
+
+  // ── Exam title ────────────────────────────────────────────────────────────
+  children.push(new Paragraph({
+    alignment: AlignmentType.CENTER,
+    spacing: { before: 80, after: 80 },
+    children: [t(templateLabel.toUpperCase(), true, 26)],
+  }));
+
+  // ── Meta row ──────────────────────────────────────────────────────────────
+  children.push(new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: TABLE_BORDERS_SOLID,
+    rows: [new TableRow({
+      children: [
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t('Subject: ', true), t(input.subjectName || '___________')] })] }),
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t('Grade / Class: ', true), t(input.className || '___________')] })] }),
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t('Duration: ', true), t(`${input.duration} minutes`)] })] }),
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t('Max Marks: ', true), t(String(input.totalMarks))] })] }),
+      ],
+    })],
+  }));
+  children.push(spacer(80));
+
+  // ── Candidate box ─────────────────────────────────────────────────────────
+  children.push(new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: TABLE_BORDERS_SOLID,
+    rows: [
+      new TableRow({ children: [new TableCell({ borders: CELL_BORDERS_NONE, columnSpan: 3, children: [new Paragraph({ children: [t("Candidate's Name: ", true), t('_'.repeat(50))] })] })] }),
+      new TableRow({ children: [
+        new TableCell({ borders: CELL_BORDERS_NONE, children: [new Paragraph({ children: [t('Roll Number: ', true), t('_'.repeat(20))] })] }),
+        new TableCell({ borders: CELL_BORDERS_NONE, children: [new Paragraph({ children: [t('Section: ', true), t('_'.repeat(15))] })] }),
+        new TableCell({ borders: CELL_BORDERS_NONE, children: [new Paragraph({ children: [t('Date: ', true), t('_'.repeat(20))] })] }),
+      ] }),
+      new TableRow({ children: [new TableCell({ borders: CELL_BORDERS_NONE, columnSpan: 3, children: [new Paragraph({ children: [t("Invigilator's Signature: ", true), t('_'.repeat(40))] })] })] }),
+    ],
+  }));
+  children.push(spacer(80));
+
+  // ── Instructions ──────────────────────────────────────────────────────────
+  children.push(new Paragraph({ spacing: { after: 40 }, children: [t('General Instructions:', true)] }));
+  [
+    'All questions are compulsory.',
+    'Read each question carefully before answering.',
+    'Write your answers neatly and clearly.',
+    'Do not use correction fluid — strike out errors neatly.',
+  ].forEach((inst, i) => {
+    children.push(new Paragraph({
+      indent: { left: convertInchesToTwip(0.3) },
+      spacing: { after: 40 },
+      children: [t(`${i + 1}. ${inst}`)],
+    }));
+  });
+  children.push(spacer(120));
+
+  // ── Sections ──────────────────────────────────────────────────────────────
+  for (let si = 0; si < input.sections.length; si++) {
+    const section = input.sections[si];
+    const letter = SECTION_LETTERS[si] ?? `S${si + 1}`;
+    const marksNote = `  (${section.count} × ${section.marksEach} = ${section.totalMarks} marks)`;
+    const qType = section.questionType ?? 'short_answer';
+
+    // Black header bar
+    children.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: TABLE_BORDERS_NONE,
+      rows: [new TableRow({ children: [new TableCell({
+        shading: { type: ShadingType.SOLID, color: '1a1a1a' },
+        borders: CELL_BORDERS_NONE,
+        children: [new Paragraph({ children: [t(section.name, true, 24, 'FFFFFF'), t(marksNote, false, 20, 'AAAAAA', true)] })],
+      })] })],
+    }));
+
+    if (section.instructions) {
+      children.push(new Paragraph({ spacing: { before: 60, after: 60 }, children: [t(section.instructions, false, 20, undefined, true)] }));
+    }
+
+    // Word bank (once per section)
+    if ((qType === 'fill_blank_word_bank' || qType === 'complete_paragraph') && section.questions[0]?.options?.length) {
+      const words = section.questions[0].options;
+      children.push(new Paragraph({
+        border: { top: BORDER_SOLID, bottom: BORDER_SOLID, left: BORDER_SOLID, right: BORDER_SOLID },
+        spacing: { before: 60, after: 80 },
+        children: [t('Word Bank: ', true, 20), t(words.join('    '), false, 20)],
+      }));
+    }
+
+    for (const q of section.questions) {
+      const qType2 = qType === 'fill_blank_word_bank' ? 'short_answer' : qType;
+      children.push(...renderQuestion(q, letter, qType2, imageMap));
+    }
+
+    children.push(spacer(120));
+  }
+
+  // ── Answer Key ────────────────────────────────────────────────────────────
+  children.push(hr());
+  children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 120, after: 80 }, children: [t('Answer Key', true, 24)] }));
+  children.push(new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: TABLE_BORDERS_SOLID,
+    rows: [
+      new TableRow({ children: [
+        new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'EEEEEE' }, children: [new Paragraph({ children: [t('Question', true, 20)] })] }),
+        new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'EEEEEE' }, children: [new Paragraph({ children: [t('Answer', true, 20)] })] }),
+      ] }),
+      ...input.answerKey.map(item => new TableRow({ children: [
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(item.questionNumber, true)] })] }),
+        new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(item.answer)] })] }),
+      ] })),
+    ],
+  }));
+
+  // ── Build and download ────────────────────────────────────────────────────
+  const doc = new Document({
+    numbering: {
+      config: [{
+        reference: 'default-numbering',
+        levels: [{
+          level: 0,
+          format: LevelFormat.DECIMAL,
+          text: '%1.',
+          alignment: AlignmentType.START,
+          style: { paragraph: { indent: { left: convertInchesToTwip(0.5), hanging: convertInchesToTwip(0.25) } } },
+        }],
+      }],
+    },
+    sections: [{
+      properties: {
+        page: {
+          margin: {
+            top: convertInchesToTwip(1),
+            bottom: convertInchesToTwip(1),
+            left: convertInchesToTwip(1.2),
+            right: convertInchesToTwip(1.2),
+          },
+        },
+      },
+      children: children as Paragraph[],
+    }],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${input.name.replace(/[^a-z0-9]/gi, '_')}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
