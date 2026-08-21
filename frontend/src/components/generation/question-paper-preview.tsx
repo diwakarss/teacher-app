@@ -38,12 +38,17 @@ interface QuestionPaperPreviewProps {
 function QuestionDisplay({
   question,
   sectionPrefix,
+  hideWordBank,
 }: {
   question: FlexibleQuestion;
   sectionPrefix: string;
+  hideWordBank?: boolean;
 }) {
   const [showAnswer, setShowAnswer] = useState(false);
   const typeLabel = QUESTION_TYPE_LABELS[question.type] || question.type;
+  const isMcq = question.type === 'mcq';
+  const isTrueFalse = question.type === 'true_false';
+  const isMatch = question.type === 'match';
 
   return (
     <div className="rounded-md border p-3">
@@ -68,13 +73,26 @@ function QuestionDisplay({
             <QuestionImageDisplay image={question.image} />
           )}
 
-          {/* Word bank / options */}
-          {question.options && question.options.length > 0 && (
-            <WordBankOrOptions question={question} />
+          {/* MCQ options */}
+          {isMcq && question.options && question.options.length > 0 && (
+            <McqOptions options={question.options} />
           )}
 
-          {/* Items (match pairs, classify items) */}
-          {question.items && question.items.length > 0 && (
+          {/* True / False answer box */}
+          {isTrueFalse && (
+            <div className="mt-2 flex gap-3">
+              <span className="text-sm border border-gray-300 rounded px-3 py-0.5">True</span>
+              <span className="text-sm border border-gray-300 rounded px-3 py-0.5">False</span>
+            </div>
+          )}
+
+          {/* Match table */}
+          {isMatch && (
+            <MatchTable items={question.items ?? []} marks={question.marks} />
+          )}
+
+          {/* Items (classify / other) */}
+          {!isMatch && question.items && question.items.length > 0 && (
             <ItemsList items={question.items} type={question.type} />
           )}
 
@@ -98,7 +116,7 @@ function QuestionDisplay({
           )}
 
           {/* Answer lines */}
-          {question.answerLines && question.answerLines > 0 && (
+          {!isTrueFalse && question.answerLines && question.answerLines > 0 && (
             <div className="mt-2 space-y-2">
               {Array.from({ length: question.answerLines }).map((_, i) => (
                 <div key={i} className="border-b border-dashed border-gray-300 h-6" />
@@ -173,64 +191,60 @@ function QuestionImageDisplay({ image }: { image: QuestionImage }) {
   return null;
 }
 
-function WordBankOrOptions({ question }: { question: FlexibleQuestion }) {
-  const isMcq = question.type === 'mcq';
-  const isWordBank =
-    question.type === 'fill_blank_word_bank' ||
-    question.type === 'complete_paragraph';
+function WordBank({ options }: { options: string[] }) {
+  return (
+    <div className="mb-3 flex flex-wrap gap-2 rounded-md bg-blue-50 border border-blue-200 p-2">
+      <span className="text-xs font-medium text-blue-600 w-full mb-1">Word Bank:</span>
+      {options.map((word, i) => (
+        <Badge key={i} variant="secondary" className="text-xs">
+          {word}
+        </Badge>
+      ))}
+    </div>
+  );
+}
 
-  if (isMcq) {
-    return (
-      <ul className="mt-2 space-y-1 pl-4">
-        {question.options!.map((opt, i) => (
-          <li key={i} className="text-sm">{opt}</li>
-        ))}
-      </ul>
-    );
-  }
-
-  if (isWordBank) {
-    return (
-      <div className="mt-2 flex flex-wrap gap-2 rounded-md bg-blue-50 p-2">
-        <span className="text-xs font-medium text-blue-600 w-full mb-1">Word Bank:</span>
-        {question.options!.map((word, i) => (
-          <Badge key={i} variant="secondary" className="text-xs">
-            {word}
-          </Badge>
-        ))}
-      </div>
-    );
-  }
-
-  // Generic options display
+function McqOptions({ options }: { options: string[] }) {
   return (
     <ul className="mt-2 space-y-1 pl-4">
-      {question.options!.map((opt, i) => (
+      {options.map((opt, i) => (
         <li key={i} className="text-sm">{opt}</li>
       ))}
     </ul>
   );
 }
 
-function ItemsList({ items, type }: { items: string[]; type: string }) {
-  if (type === 'match') {
-    return (
-      <div className="mt-2 grid grid-cols-2 gap-2 rounded-md border p-2 text-sm">
-        <div className="font-medium text-xs text-gray-500 border-b pb-1">Column A</div>
-        <div className="font-medium text-xs text-gray-500 border-b pb-1">Column B</div>
-        {items.map((item, i) => {
-          const parts = item.split(/\s*[-–—]\s*/);
-          return (
-            <div key={i} className="contents">
-              <div className="py-0.5">{parts[0] || item}</div>
-              <div className="py-0.5">{parts[1] || ''}</div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
+function MatchTable({ items, marks }: { items: string[]; marks: number }) {
+  const rowCount = items.length > 0 ? items.length : marks;
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full text-sm border-collapse border border-gray-300">
+        <thead>
+          <tr>
+            <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold w-8">#</th>
+            <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold">Column A</th>
+            <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold">Column B</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: rowCount }).map((_, i) => {
+            const item = items[i] ?? '';
+            const parts = item.split(/\s*[-–—:]\s*/);
+            return (
+              <tr key={i}>
+                <td className="border border-gray-300 px-2 py-1.5 text-xs text-gray-500">{i + 1}.</td>
+                <td className="border border-gray-300 px-3 py-1.5 text-xs">{parts[0] || ''}</td>
+                <td className="border border-gray-300 px-3 py-1.5 text-xs">{parts[1] || ''}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
+function ItemsList({ items, type }: { items: string[]; type: string }) {
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {items.map((item, i) => (
@@ -316,6 +330,12 @@ function SectionDisplay({
   prefix: string;
 }) {
   const marksNotation = `[${section.count} x ${section.marksEach} = ${section.totalMarks}]`;
+  const isWordBankSection =
+    section.questionType === 'fill_blank_word_bank' ||
+    section.questionType === 'complete_paragraph';
+  const wordBankOptions = isWordBankSection
+    ? (section.questions[0]?.options ?? [])
+    : [];
 
   return (
     <div className="space-y-3">
@@ -329,12 +349,19 @@ function SectionDisplay({
           <p className="text-xs text-muted-foreground mt-1">{marksNotation}</p>
         </div>
       </div>
+
+      {/* Word bank shown once per section */}
+      {isWordBankSection && wordBankOptions.length > 0 && (
+        <WordBank options={wordBankOptions} />
+      )}
+
       <div className="space-y-2">
         {section.questions.map((question) => (
           <QuestionDisplay
             key={question.number}
             question={question}
             sectionPrefix={prefix}
+            hideWordBank={isWordBankSection}
           />
         ))}
       </div>
