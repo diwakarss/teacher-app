@@ -258,7 +258,7 @@ export function questionTypeExamples(type: QuestionType): string {
     case 'comparison_table':
       return `"tableHeaders" lists the column names. "tableRows" has the rows with "" in each cell the child fills in (one for each mark). Answer: array of the missing cells, in reading order.`;
     case 'match':
-      return `ONE question for the whole section. "items" is an array of right pairs "Term - Description" (one for each mark). Our program mixes Column B and makes the key, so write the pairs in the right order. No description may fit two terms. Write descriptions in new words, or as short situations. "answer": "".`;
+      return `ONE question for the whole section. "items" is an array of right pairs "Term - Description" (one for each mark). Our program mixes Column B and makes the key, so write the pairs in the right order. No description may fit two terms. Write descriptions in new words, or as short situations. If the chapter has few key words, make the other pairs from its actions, examples, steps or rules. "answer": "".`;
     case 'short_answer':
       return `Needs 1-3 sentences, or a short worked answer. Give the child a situation, a mistake to put right, a choice to explain or something to work out. Avoid "What is...?". "answerLines": 2-3. The answer says what earns each mark.`;
     case 'long_answer':
@@ -334,9 +334,13 @@ export function buildQuestionPaperPrompt(input: QuestionPaperPromptInput): strin
         questionsNeeded(s).questions === 1
           ? `- ONE question, worth ${total} mark(s)`
           : `- Questions: ${s.count}, ${s.marksEach} mark(s) each`;
+      const pairs =
+        s.questionType === 'match'
+          ? `\n- "items" has EXACTLY ${total} pairs, one for each mark. Not fewer, even if the chapter is short. Count them.`
+          : '';
       return `### ${s.customName || `Section ${letter}`} — ${QUESTION_TYPE_LABELS[s.questionType]}
 - "questionType": "${s.questionType}"
-${amount}
+${amount}${pairs}
 - Section total: [${s.count} x ${s.marksEach} = ${total}]
 - Format: ${questionTypeExamples(s.questionType)}`;
     })

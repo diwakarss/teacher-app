@@ -110,6 +110,13 @@ export function toPairs(value: unknown): string[] {
   return Object.entries(value).map(([term, description]) => join(term, description));
 }
 
+/** { "columnA": [...], "columnB": [...] } beside the text of a question. */
+function toColumns(from: Fields): string[] {
+  const left = pick(from, ['columna', 'left', 'terms']);
+  const right = pick(from, ['columnb', 'right', 'descriptions', 'definitions', 'meanings']);
+  return Array.isArray(left) && Array.isArray(right) ? toPairs({ left, right }) : [];
+}
+
 /** What to sort: names only, with the groups and the answer when they came along. */
 function toSortItems(value: unknown): { items: string[]; groups: string[]; answer: string[] } {
   const items: string[] = [];
@@ -259,7 +266,11 @@ export function cleanQuestion(raw: unknown, type: QuestionType): FlexibleQuestio
 
   let categories = toTextList(from.categories);
   if (type === 'match') {
-    const pairs = toPairs(from.items);
+    // The pairs may sit in another field, or as two separate columns
+    const pairs =
+      [toPairs(from.items), toPairs(from.pairs), toColumns(from), toPairs(from.tableRows)].find(
+        (found) => found.length
+      ) ?? [];
     if (pairs.length) out.items = pairs;
   } else {
     const sort = toSortItems(from.items);
@@ -288,6 +299,24 @@ export function cleanQuestion(raw: unknown, type: QuestionType): FlexibleQuestio
   const needsCheck = toText(from.needsCheck);
   if (needsCheck) out.needsCheck = needsCheck;
   return out;
+}
+
+/**
+ * One match question was asked for and it came in several. No pair the model
+ * wrote may be lost, so they are put together again.
+ */
+export function joinMatch(raw: unknown[]): FlexibleQuestion {
+  const parts = raw.map((q) => cleanQuestion(q, 'match'));
+  const items = parts.flatMap(
+    // One pair for each question: the text is the term, the answer its meaning
+    (q) => q.items ?? (q.text && q.answer.length ? toPairs([[q.text, q.answer]]) : [])
+  );
+  const withPairs = parts.find((q) => q.items);
+  return {
+    ...parts[0],
+    text: withPairs?.text || 'Match each word in Column A with its meaning in Column B.',
+    ...(items.length ? { items: [...new Set(items)] } : {}),
+  };
 }
 
 /** Questions of a section, sent as a list or as { "A1": {...}, "A2": {...} }. */
