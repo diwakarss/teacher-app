@@ -11,6 +11,7 @@ import { useAppStore } from '@/stores/app-store';
 import { useClassStore } from '@/stores/class-store';
 import { useGenerationStore } from '@/stores/generation-store';
 import { QuestionPaperForm } from '@/components/generation/question-paper-form';
+import { QuestionPaperChecks } from '@/components/generation/question-paper-checks';
 import { QuestionPaperPreview } from '@/components/generation/question-paper-preview';
 import { PageLoadingSkeleton } from '@/components/ui/loading-skeleton';
 import type { GenerateQuestionPaperParams } from '@/services/question-paper-service';
@@ -22,6 +23,8 @@ function GenerateQuestionPaperContent() {
   const { classes, loadClasses } = useClassStore();
   const {
     pendingQuestionPaper,
+    questionPaperReport,
+    questionPaperStage,
     generating,
     loading,
     error,
@@ -139,6 +142,7 @@ function GenerateQuestionPaperContent() {
           <QuestionPaperForm
             onGenerate={handleGenerate}
             generating={generating}
+            stage={questionPaperStage}
           />
 
           {!pendingQuestionPaper && (
@@ -168,7 +172,8 @@ function GenerateQuestionPaperContent() {
         </div>
 
         {pendingQuestionPaper && (
-          <div className="lg:col-span-1">
+          <div className="space-y-4 lg:col-span-1">
+            {questionPaperReport && <QuestionPaperChecks report={questionPaperReport} />}
             <QuestionPaperPreview paper={pendingQuestionPaper} />
           </div>
         )}

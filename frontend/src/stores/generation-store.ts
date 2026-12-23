@@ -12,8 +12,8 @@ import {
 import { initializeDb } from '@/lib/db/database';
 import type { LessonPlan, QuestionPaper } from '@/lib/db/schema';
 import type { LessonPlanOutput } from '@/lib/prompts/lesson-plan-prompt';
-import type { QuestionPaperOutput } from '@/lib/prompts/question-paper-prompt';
-import { resolveAllImages } from '@/lib/image-resolver';
+import type { FlexibleQuestion, QuestionPaperOutput } from '@/lib/prompts/question-paper-prompt';
+import type { PaperReport, Stage } from '@/lib/question-paper/pipeline';
 
 interface GenerationState {
   // Lesson Plans
@@ -27,6 +27,10 @@ interface GenerationState {
   currentQuestionPaper: QuestionPaperWithParsed | null;
   pendingQuestionPaper: QuestionPaperOutput | null;
   pendingQuestionPaperParams: GenerateQuestionPaperParams | null;
+  questionPaperReport: PaperReport | null;
+  questionPaperStage: Stage | null;
+  /** Questions shown in this visit, by subject, saved or not. */
+  shownQuestions: Record<string, FlexibleQuestion[]>;
 
   // Loading states
   loading: boolean;
@@ -73,6 +77,9 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
   currentQuestionPaper: null,
   pendingQuestionPaper: null,
   pendingQuestionPaperParams: null,
+  questionPaperReport: null,
+  questionPaperStage: null,
+  shownQuestions: {},
 
   // Loading states
   loading: false,
@@ -234,34 +241,31 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
   },
 
   generateQuestionPaper: async (params: GenerateQuestionPaperParams) => {
-    set({ generating: true, error: null, pendingQuestionPaper: null });
+    set({ generating: true, error: null, pendingQuestionPaper: null, questionPaperReport: null, questionPaperStage: 'writing' });
     try {
-      const output = await questionPaperService.generate(params);
-
-      // Show paper immediately (images may still be loading)
-      set({
-        pendingQuestionPaper: output,
-        pendingQuestionPaperParams: params,
-        generating: false,
+      await initializeDb();
+      const { paper, report } = await questionPaperService.generate(params, {
+        alreadyShown: get().shownQuestions[params.subjectId],
+        onStage: (questionPaperStage) => set({ questionPaperStage }),
       });
 
-      // Resolve images in background (SVG instant, AI images 5-10s each)
-      const hasImages = output.sections.some((s) =>
-        s.questions.some((q) => q.image && !q.image.svgData && !q.image.base64Data),
-      );
-      if (hasImages) {
-        const resolvedSections = await resolveAllImages(output.sections);
-        // Update paper with resolved images (only if still the same paper)
-        const current = get().pendingQuestionPaper;
-        if (current && current.name === output.name) {
-          set({
-            pendingQuestionPaper: { ...current, sections: resolvedSections },
-          });
-        }
-      }
+      set((state) => ({
+        pendingQuestionPaper: paper,
+        pendingQuestionPaperParams: params,
+        questionPaperReport: report,
+        questionPaperStage: null,
+        generating: false,
+        shownQuestions: {
+          ...state.shownQuestions,
+          [params.subjectId]: [
+            ...paper.sections.flatMap((s) => s.questions),
+            ...(state.shownQuestions[params.subjectId] ?? []),
+          ],
+        },
+      }));
     } catch (error) {
       console.error('Failed to generate question paper:', error);
-      set({ error: (error as Error).message, generating: false });
+      set({ error: (error as Error).message, generating: false, questionPaperStage: null });
       throw error;
     }
   },

@@ -6,6 +6,12 @@
  * client-side PDF libraries for document-style content.
  */
 
+import { optionText } from './question-paper/layout';
+import { matchColumns } from './question-paper/match-columns';
+import { escapeXml } from './svg/shared';
+
+const esc = (value: unknown) => escapeXml(value == null ? '' : String(value));
+
 export interface PrintOptions {
   title: string;
   filename?: string;
@@ -25,6 +31,7 @@ export function printContent(html: string, options: PrintOptions): void {
     <!DOCTYPE html>
     <html>
     <head>
+      <meta charset="utf-8">
       <title>${options.title}</title>
       <style>
         * {
@@ -106,10 +113,10 @@ export function printContent(html: string, options: PrintOptions): void {
 
         .section {
           margin-bottom: 16pt;
-          page-break-inside: avoid;
         }
 
         .section-title {
+          page-break-after: avoid;
           background: #f5f5f5;
           padding: 8pt 12pt;
           margin-bottom: 8pt;
@@ -131,6 +138,7 @@ export function printContent(html: string, options: PrintOptions): void {
 
         .question-marks {
           float: right;
+          padding-left: 10pt;
           font-size: 10pt;
           color: #666;
         }
@@ -144,6 +152,13 @@ export function printContent(html: string, options: PrintOptions): void {
           list-style: none;
         }
 
+        .question-text { white-space: pre-line; }
+        .grid { width: 100%; border-collapse: collapse; margin: 8pt 0; }
+        .grid th, .grid td { border: 1px solid #000; padding: 4pt 6pt; text-align: left; }
+        .grid.sort td { height: 70pt; }
+        .chips span { display: inline-block; border: 1px solid #555; padding: 1pt 8pt; margin: 2pt; }
+        .write-line { border-bottom: 1px solid #777; height: 22pt; }
+
         .answer-key {
           margin-top: 24pt;
           padding-top: 12pt;
@@ -152,7 +167,7 @@ export function printContent(html: string, options: PrintOptions): void {
 
         .answer-grid {
           display: grid;
-          grid-template-columns: repeat(4, 1fr);
+          grid-template-columns: repeat(2, 1fr);
           gap: 4pt;
           font-size: 10pt;
         }
@@ -198,6 +213,12 @@ export function printContent(html: string, options: PrintOptions): void {
           padding: 8pt;
           background: #fafafa;
           border-left: 3px solid #999;
+        }
+
+        /* A heading never stays behind on the page before its first question */
+        .section > .instructions,
+        .section > .chips {
+          page-break-after: avoid;
         }
 
         .question-image {
@@ -378,6 +399,11 @@ export function formatQuestionPaperForPrint(
         marks: number;
         type: string;
         options?: string[];
+        items?: string[];
+        categories?: string[];
+        tableHeaders?: string[];
+        tableRows?: unknown[];
+        answerLines?: number;
         image?: {
           kind: string;
           svgData?: string;
@@ -400,7 +426,35 @@ export function formatQuestionPaperForPrint(
     if (q.image.base64Data) {
       return `<div class="question-image"><img src="data:image/png;base64,${q.image.base64Data}" alt="${q.image.alt}" style="max-width: 400px; max-height: 300px;" /></div>`;
     }
-    return `<div class="question-image" style="border: 1px dashed #ccc; padding: 20px; text-align: center; color: #999;">[Image: ${q.image.alt}]</div>`;
+    return '';
+  }
+
+  const table = (head: string[], rows: unknown[][]) =>
+    `<table class="grid"><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${rows
+      .map((r) => `<tr>${r.map((c) => `<td>${esc(c) || '&nbsp;'}</td>`).join('')}</tr>`)
+      .join('')}</table>`;
+  const hasBank = (type: string) => type === 'fill_blank_word_bank' || type === 'complete_paragraph';
+
+  /** Everything under the question text: choices, tables, things to sort, lines to write on. */
+  function renderParts(q: (typeof paper.sections)[number]['questions'][number]): string {
+    const parts: string[] = [];
+    if (q.type === 'match' && q.items?.length) {
+      const { left, right } = matchColumns(q.items);
+      parts.push(table(['Column A', 'Column B'], left.map((t, i) => [`${i + 1}. ${t}`, `${'abcdefghijklmnopqrstuvwxyz'[i]}. ${right[i]}`])));
+    } else {
+      if (q.items?.length) parts.push(`<p class="chips">${q.items.map((i) => `<span>${esc(i)}</span>`).join(' ')}</p>`);
+      if (q.categories?.length) parts.push(table(q.categories, [q.categories.map(() => '')]).replace('class="grid"', 'class="grid sort"'));
+    }
+    if (q.options?.length && !hasBank(q.type)) {
+      parts.push(`<ul class="options">${q.options.map((o, i) => `<li>${'ABCDEF'[i]}) ${esc(optionText(o))}</li>`).join('')}</ul>`);
+    }
+    if (q.type === 'true_false') parts.push('<p class="chips"><span>True</span> <span>False</span></p>');
+    if (q.tableHeaders?.length) {
+      const rows = (q.tableRows ?? []).map((r) => (Array.isArray(r) ? r : r && typeof r === 'object' ? Object.values(r) : [r]));
+      parts.push(table(q.tableHeaders, rows));
+    }
+    if (q.type !== 'true_false') parts.push('<div class="write-line"></div>'.repeat(Math.min(12, q.answerLines ?? 0)));
+    return parts.join('');
   }
 
   return `
@@ -428,25 +482,22 @@ export function formatQuestionPaperForPrint(
         <div class="section-title">
           <h2>${section.name} <span class="badge">${section.totalMarks} marks</span></h2>
         </div>
-        <p class="instructions">${section.instructions}</p>
+        <p class="instructions">${esc(section.instructions)}</p>
 
+        ${
+          hasBank(section.questions[0]?.type ?? '') && section.questions[0].options?.length
+            ? `<p class="chips"><strong>Word bank:</strong> ${section.questions[0].options.map((w) => `<span>${esc(w)}</span>`).join(' ')}</p>`
+            : ''
+        }
         ${section.questions
           .map(
             (q) => `
           <div class="question">
             <span class="question-marks">[${q.marks} ${q.marks === 1 ? 'mark' : 'marks'}]</span>
             <span class="question-number">${sectionPrefixes[sIdx] || 'Q'}${q.number}.</span>
-            ${q.text}
+            <span class="question-text">${esc(q.text)}</span>
             ${renderQuestionImage(q)}
-            ${
-              q.options?.length
-                ? `
-              <ul class="options">
-                ${q.options.map((opt) => `<li>${opt}</li>`).join('')}
-              </ul>
-            `
-                : ''
-            }
+            ${renderParts(q)}
           </div>
         `
           )
@@ -462,7 +513,7 @@ export function formatQuestionPaperForPrint(
       <div class="answer-key page-break">
         <h2>Answer Key</h2>
         <div class="answer-grid">
-          ${answerKey.map((item) => `<div class="answer-item"><strong>${item.questionNumber}:</strong> ${item.answer}</div>`).join('')}
+          ${answerKey.map((item) => `<div class="answer-item"><strong>${esc(item.questionNumber)}:</strong> ${esc(item.answer)}</div>`).join('')}
         </div>
       </div>
     `

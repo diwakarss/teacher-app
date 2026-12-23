@@ -133,16 +133,16 @@ describe('buildQuestionPaperPrompt', () => {
     expect(prompt).toContain('Content here');
   });
 
-  it('uses custom school name when provided', () => {
+  it('does not send the school name to the model', () => {
     const prompt = buildQuestionPaperPrompt({
       ...baseInput,
       schoolName: 'My School',
     });
-    expect(prompt).toContain('My School');
+    expect(prompt).not.toContain('My School');
   });
 
-  it('truncates very long chapter content', () => {
-    const longContent = 'x'.repeat(50000);
+  it('trims a very long chapter to the budget', () => {
+    const longContent = 'x'.repeat(200000);
     const prompt = buildQuestionPaperPrompt({
       ...baseInput,
       chaptersContent: [{ name: 'Long', content: longContent }],

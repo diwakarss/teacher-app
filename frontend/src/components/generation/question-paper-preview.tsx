@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   CheckCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   QuestionPaperOutput,
@@ -26,7 +27,9 @@ import type {
   QuestionImage,
 } from '@/lib/prompts/question-paper-prompt';
 import { QUESTION_TYPE_LABELS } from '@/lib/prompts/question-paper-prompt';
-import { isImageResolved, getImageDataUrl } from '@/lib/image-resolver';
+import { isImageResolved, getImageDataUrl, resolveImage } from '@/lib/image-resolver';
+import { optionText, printedAnswer } from '@/lib/question-paper/layout';
+import { matchColumns } from '@/lib/question-paper/match-columns';
 import type { QuestionPaperWithParsed } from '@/services/question-paper-service';
 
 interface QuestionPaperPreviewProps {
@@ -68,6 +71,14 @@ function QuestionDisplay({
 
           <p className="mt-1 whitespace-pre-wrap">{question.text}</p>
 
+          {/* For the teacher only; never printed */}
+          {question.needsCheck && (
+            <p className="mt-2 flex gap-2 rounded-md bg-amber-50 p-2 text-sm text-amber-800">
+              <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+              <span><b>Please check:</b> {question.needsCheck}</span>
+            </p>
+          )}
+
           {/* Question image */}
           {question.image && (
             <QuestionImageDisplay image={question.image} />
@@ -88,7 +99,7 @@ function QuestionDisplay({
 
           {/* Match table */}
           {isMatch && (
-            <MatchTable items={question.items ?? []} marks={question.marks} />
+            <MatchTable items={question.items ?? []} />
           )}
 
           {/* Items (classify / other) */}
@@ -128,9 +139,7 @@ function QuestionDisplay({
           {showAnswer && (
             <div className="mt-2 rounded bg-green-50 p-2 text-sm text-green-700">
               <span className="font-medium">Answer: </span>
-              {Array.isArray(question.answer)
-                ? question.answer.join(', ')
-                : question.answer}
+              {printedAnswer(question)}
             </div>
           )}
         </div>
@@ -152,23 +161,20 @@ function QuestionDisplay({
   );
 }
 
-function QuestionImageDisplay({ image }: { image: QuestionImage }) {
+function QuestionImageDisplay({ image: given }: { image: QuestionImage }) {
+  const image = resolveImage(given);
   if (!isImageResolved(image)) {
-    // Shimmer placeholder while image is loading
     return (
-      <div className="mt-2 flex items-center justify-center rounded-md border border-dashed border-gray-300 bg-gray-50 h-48">
-        <div className="text-center text-sm text-muted-foreground">
-          <div className="animate-pulse mb-1">Generating image...</div>
-          <div className="text-xs">{image.alt}</div>
-        </div>
-      </div>
+      <p className="mt-2 rounded-md border border-dashed border-amber-400 bg-amber-50 p-2 text-sm text-amber-800">
+        This picture could not be drawn: {image.alt}. Change or remove this question before you print.
+      </p>
     );
   }
 
   if (image.svgData) {
     return (
       <div
-        className="mt-2 flex justify-center rounded-md border bg-white p-2"
+        className="mt-2 flex justify-center overflow-x-auto rounded-md border bg-white p-2"
         dangerouslySetInnerHTML={{ __html: image.svgData }}
       />
     );
@@ -208,36 +214,30 @@ function McqOptions({ options }: { options: string[] }) {
   return (
     <ul className="mt-2 space-y-1 pl-4">
       {options.map((opt, i) => (
-        <li key={i} className="text-sm">{opt}</li>
+        <li key={i} className="text-sm">({'abcdef'[i]}) {optionText(opt)}</li>
       ))}
     </ul>
   );
 }
 
-function MatchTable({ items, marks }: { items: string[]; marks: number }) {
-  const rowCount = items.length > 0 ? items.length : marks;
+function MatchTable({ items }: { items: string[] }) {
+  const { left, right } = matchColumns(items);
   return (
     <div className="mt-2 overflow-x-auto">
       <table className="w-full text-sm border-collapse border border-gray-300">
         <thead>
           <tr>
-            <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold w-8">#</th>
             <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold">Column A</th>
             <th className="border border-gray-300 bg-gray-100 px-3 py-1.5 text-left text-xs font-semibold">Column B</th>
           </tr>
         </thead>
         <tbody>
-          {Array.from({ length: rowCount }).map((_, i) => {
-            const item = items[i] ?? '';
-            const parts = item.split(/\s*[-–—:]\s*/);
-            return (
-              <tr key={i}>
-                <td className="border border-gray-300 px-2 py-1.5 text-xs text-gray-500">{i + 1}.</td>
-                <td className="border border-gray-300 px-3 py-1.5 text-xs">{parts[0] || ''}</td>
-                <td className="border border-gray-300 px-3 py-1.5 text-xs">{parts[1] || ''}</td>
-              </tr>
-            );
-          })}
+          {left.map((term, i) => (
+            <tr key={i}>
+              <td className="border border-gray-300 px-3 py-1.5 text-xs">{i + 1}. {term}</td>
+              <td className="border border-gray-300 px-3 py-1.5 text-xs">{'abcdefghijklmnopqrstuvwxyz'[i]}. {right[i]}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -455,7 +455,7 @@ export function QuestionPaperPreview({ paper }: QuestionPaperPreviewProps) {
               {normalizedPaper.sections.map((section, i) => (
                 <AccordionItem key={i} value={`section-${i}`}>
                   <AccordionTrigger>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span>{section.name}</span>
                       <Badge variant="secondary" className="ml-2">
                         {section.questions.length} questions

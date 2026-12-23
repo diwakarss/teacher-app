@@ -158,6 +158,24 @@ describe('formatQuestionPaperForPrint', () => {
     expect(html).toContain('B) Food making');
   });
 
+  it('prints match columns mixed, tables, things to sort, and safe text', () => {
+    const html = formatQuestionPaperForPrint({
+      name: 'T', totalMarks: 5, duration: 10,
+      sections: [{
+        name: 'Section A', instructions: '', totalMarks: 5,
+        questions: [
+          { number: 1, type: 'match', text: 'Match', marks: 2, items: ['Root - takes in water', 'Leaf - makes food'] },
+          { number: 2, type: 'classify', text: 'Sort', marks: 2, items: ['bean', 'carrot'], categories: ['Seeds', 'Roots'] },
+          { number: 3, type: 'comparison_table', text: 'Is 3 < 5?', marks: 1, tableHeaders: ['Plant', 'Part'], tableRows: [['Celery', '']] },
+        ],
+      }],
+    });
+    expect(html).toContain('<td>1. Root</td><td>a. makes food</td>');
+    expect(html).toContain('<th>Seeds</th><th>Roots</th>');
+    expect(html).toContain('<td>Celery</td>');
+    expect(html).toContain('Is 3 &lt; 5?');
+  });
+
   it('does not include answer key when includeAnswers is false', () => {
     const html = formatQuestionPaperForPrint(samplePaper, false);
     expect(html).not.toContain('Answer Key');
