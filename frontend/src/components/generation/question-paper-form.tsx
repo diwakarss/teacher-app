@@ -39,12 +39,20 @@ import {
   getDefaultSections,
   calculateTotalMarks,
 } from '@/lib/prompts/question-paper-prompt';
+import type { Stage } from '@/lib/question-paper/pipeline';
 import type { Subject } from '@/lib/db/schema';
 
 interface QuestionPaperFormProps {
   onGenerate: (params: GenerateQuestionPaperParams) => Promise<void>;
   generating: boolean;
+  stage?: Stage | null;
 }
+
+const STAGE_TEXT: Record<Stage, string> = {
+  writing: 'Writing new questions...',
+  checking: 'Solving the paper to check it...',
+  improving: 'Replacing weak questions...',
+};
 
 // ── Section reducer ─────────────────────────────────────────────────────────
 
@@ -102,10 +110,10 @@ const QUESTION_TYPES: QuestionType[] = [
 ];
 
 const DIFFICULTIES: { value: QuestionPaperDifficulty; label: string }[] = [
-  { value: 'easy', label: 'Easy' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'hard', label: 'Hard' },
-  { value: 'mixed', label: 'Mixed' },
+  { value: 'easy', label: 'Easy (more recall)' },
+  { value: 'medium', label: 'Challenging' },
+  { value: 'hard', label: 'Very challenging' },
+  { value: 'mixed', label: 'Mixed (easy to hard)' },
 ];
 
 const SECTION_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -113,6 +121,7 @@ const SECTION_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export function QuestionPaperForm({
   onGenerate,
   generating,
+  stage,
 }: QuestionPaperFormProps) {
   const isOnline = useOnlineStatus();
   const { activeClassId } = useAppStore();
@@ -556,7 +565,7 @@ export function QuestionPaperForm({
             {generating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Generating...
+                {stage ? STAGE_TEXT[stage] : 'Generating...'}
               </>
             ) : !isOnline ? (
               <>

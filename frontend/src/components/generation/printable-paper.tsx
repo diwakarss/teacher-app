@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import Image from 'next/image';
 import type { QuestionPaperWithParsed } from '@/services/question-paper-service';
 import type { FlexibleQuestion, QuestionImage, PaperSection } from '@/lib/prompts/question-paper-prompt';
-import { resolveAllImages } from '@/lib/image-resolver';
-import { getImageDataUrl, isImageResolved } from '@/lib/image-resolver';
+import { getImageDataUrl, isImageResolved, resolveAllImages } from '@/lib/image-resolver';
+import { optionText } from '@/lib/question-paper/layout';
+import { matchColumns } from '@/lib/question-paper/match-columns';
 
 interface Props {
   paper: QuestionPaperWithParsed;
@@ -219,6 +220,7 @@ const PRINT_CSS = `
     font-size: 10.5pt;
     margin-bottom: 4pt;
     line-height: 1.4;
+    white-space: pre-line;
   }
 
   .question-marks {
@@ -306,19 +308,6 @@ const PRINT_CSS = `
     font-size: 9pt;
   }
 
-  .classify-categories {
-    display: flex;
-    gap: 10pt;
-    margin: 4pt 0;
-  }
-
-  .classify-cat {
-    border: 1px solid #000;
-    padding: 3pt 8pt;
-    font-size: 9pt;
-    font-weight: bold;
-  }
-
   .classify-items {
     display: flex;
     flex-wrap: wrap;
@@ -341,8 +330,8 @@ const PRINT_CSS = `
 
   .question-image img,
   .question-image svg {
-    max-width: 120mm;
-    max-height: 70mm;
+    max-width: 150mm;
+    max-height: 105mm;
     object-fit: contain;
   }
 
@@ -439,27 +428,8 @@ const PRINT_CSS = `
 // ── Sub-renderers ────────────────────────────────────────────────────────────
 
 function PrintImage({ image }: { image: QuestionImage }) {
-  if (!isImageResolved(image)) {
-    return (
-      <div className="question-image" style={{
-        border: '1.5px dashed #aaa',
-        borderRadius: '4px',
-        padding: '16px',
-        textAlign: 'center',
-        color: '#888',
-        fontSize: '9pt',
-        background: '#fafafa',
-        minHeight: '60px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '8px',
-      }}>
-        <span style={{ fontSize: '16px' }}>⏳</span>
-        <span>Generating image: <em>{image.alt}</em></span>
-      </div>
-    );
-  }
+  // A box that says "generating" must never reach a child. The preview tells the teacher.
+  if (!isImageResolved(image)) return null;
 
   if (image.svgData) {
     return (
@@ -493,8 +463,7 @@ function PrintQuestion({
   const isMatch = question.type === 'match';
 
   const letters = ['a', 'b', 'c', 'd', 'e', 'f'];
-  const matchItems = question.items ?? [];
-  const matchRowCount = matchItems.length > 0 ? matchItems.length : question.marks;
+  const match = matchColumns(isMatch ? question.items ?? [] : []);
 
   return (
     <div className="question">
@@ -510,7 +479,7 @@ function PrintQuestion({
         {isMcq && question.options && (
           <ul className="mcq-options">
             {question.options.map((opt, i) => (
-              <li key={i}>({letters[i]}) {opt}</li>
+              <li key={i}>({letters[i]}) {optionText(opt)}</li>
             ))}
           </ul>
         )}
@@ -526,23 +495,17 @@ function PrintQuestion({
           <table className="match-table">
             <thead>
               <tr>
-                <th style={{ width: '24pt' }}>#</th>
                 <th>Column A</th>
                 <th>Column B</th>
               </tr>
             </thead>
             <tbody>
-              {Array.from({ length: matchRowCount }).map((_, i) => {
-                const item = matchItems[i] ?? '';
-                const parts = item.split(/\s*[-–—:]\s*/);
-                return (
-                  <tr key={i}>
-                    <td style={{ textAlign: 'center', color: '#555' }}>{i + 1}.</td>
-                    <td>{parts[0] || ''}</td>
-                    <td>{parts[1] || ''}</td>
-                  </tr>
-                );
-              })}
+              {match.left.map((term, i) => (
+                <tr key={i}>
+                  <td>{i + 1}. {term}</td>
+                  <td>{'abcdefghijklmnopqrstuvwxyz'[i]}. {match.right[i]}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
@@ -556,11 +519,15 @@ function PrintQuestion({
         )}
 
         {question.categories && question.categories.length > 0 && (
-          <div className="classify-categories">
-            {question.categories.map((cat, i) => (
-              <span key={i} className="classify-cat">{cat}</span>
-            ))}
-          </div>
+          <table className="data-table">
+            <thead>
+              <tr>{question.categories.map((cat, i) => <th key={i}>{cat}</th>)}</tr>
+            </thead>
+            <tbody>
+              {/* Room to write under each group */}
+              <tr>{question.categories.map((_, i) => <td key={i} style={{ height: '70pt' }} />)}</tr>
+            </tbody>
+          </table>
         )}
 
         {question.tableHeaders && question.tableHeaders.length > 0 && (
@@ -753,27 +720,9 @@ function CoverPage({
 // ── Main component ───────────────────────────────────────────────────────────
 
 export function PrintablePaper({ paper, subjectName, className }: Props) {
-  const [sections, setSections] = useState(paper.parsedSections);
-  const [resolving, setResolving] = useState(false);
-  const resolved = useRef(false);
-
-  useEffect(() => {
-    if (resolved.current) return;
-    resolved.current = true;
-
-    const hasImages = paper.parsedSections.some(s =>
-      s.questions.some(q => q.image)
-    );
-    if (!hasImages) return;
-
-    setResolving(true);
-    resolveAllImages(paper.parsedSections)
-      .then((updated) => setSections(updated))
-      .finally(() => setResolving(false));
-  }, [paper.parsedSections]);
+  const sections = useMemo(() => resolveAllImages(paper.parsedSections), [paper.parsedSections]);
 
   const sectionPrefixes = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const totalPages = 1 + Math.ceil(sections.length / 2); // rough estimate for footer
 
   return (
     <>
@@ -785,7 +734,7 @@ export function PrintablePaper({ paper, subjectName, className }: Props) {
           🖨 Print / Save as PDF
         </button>
         <span className="toolbar-label">
-          {resolving ? 'Resolving images…' : `${paper.name} · ${paper.totalMarks} marks · ${paper.duration} min`}
+          {`${paper.name} · ${paper.totalMarks} marks · ${paper.duration} min`}
         </span>
       </div>
 

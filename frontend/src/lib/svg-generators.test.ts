@@ -8,7 +8,70 @@ import {
   parseScratchBlocksPrompt,
   generateGridPath,
   generateSvgFromPrompt,
+  chartStep,
+  PictureError,
 } from './svg-generators';
+
+describe('pictures tell the truth and do not give the answer away', () => {
+  it('draws half an icon for half the key, and refuses other parts', () => {
+    const draw = (value: number) => generatePictogram({ title: 'T', key: '1 icon = 4 books', data: [{ label: 'A', value }] });
+    expect(draw(6)).toContain('<path');
+    expect(() => draw(5)).toThrow(PictureError);
+  });
+
+  it('does not print the values on the bars', () => {
+    const svg = generateSvgFromPrompt('bar_chart', 'title: T; xLabel: Pet; yLabel: Children; data: Dog=13, Cat=4');
+    expect(svg).not.toContain('>13<'); // halfway between 12 and 14
+  });
+
+  it('refuses bars that a child could not read off the scale', () => {
+    expect(() => chartStep([37, 91.3])).toThrow(PictureError);
+    expect(chartStep([30, 45])).toBe(5);
+  });
+
+  it('can leave tally totals for the child', () => {
+    expect(generateSvgFromPrompt('tally_chart', 'title: T; data: Car=12; totals: blank')).not.toContain('>12<');
+    expect(generateSvgFromPrompt('tally_chart', 'title: T; data: Car=12')).toContain('>12<');
+  });
+
+  it('hides the path when the child has to find it', () => {
+    const base = 'rows: 3; cols: 3; start: 1:1; end: 1:3; path: 1:1, 1:2, 1:3';
+    expect(generateSvgFromPrompt('grid_path', `${base}; showPath: no`)).not.toContain('#d1d5db');
+    expect(() => generateSvgFromPrompt('grid_path', 'rows: 3; cols: 3; start: 1:1; end: 1:3; path: 1:1, 1:3')).toThrow('jumps');
+  });
+
+  it('refuses a device it cannot draw', () => {
+    expect(() => generateSvgFromPrompt('device_identification', 'devices: printer, toaster; labels: letters')).toThrow('toaster');
+  });
+
+  it('draws both branches of a decision, and a loop', () => {
+    const svg = generateSvgFromPrompt('flowchart', 'start: Start\nprocess: Fill cup\ndecision: Is it full? | yes: next | no: back to 2\nprocess: [A]\nend: Stop');
+    expect(svg).toContain('>Yes<');
+    expect(svg).toContain('>No<');
+    expect(svg).toContain('>A<');
+    expect(() => generateSvgFromPrompt('flowchart', 'start: Start\ndecision: Is it full? | yes: next\nend: Stop')).toThrow('both yes and no');
+  });
+
+  it('draws if and else as one block', () => {
+    const config = parseScratchBlocksPrompt('if touching edge? then\n  say Ouch\nelse\n  move 10 steps\nend\nstop all');
+    expect(config.blocks).toHaveLength(2);
+    expect(config.blocks[0].elseChildren).toHaveLength(1);
+  });
+
+  it('still draws the pictures of papers saved with the older kinds', () => {
+    const old: [Parameters<typeof generateSvgFromPrompt>[0], string][] = [
+      ['network_diagram', 'DEVICE_COUNT=3; DEVICE_LIST=desktop computer, laptop, printer'],
+      ['network_diagram_labeled', 'DEVICE_COUNT=2; DEVICE_LIST=printer, laptop'],
+      ['device_identification', 'DEVICE_COUNT=2; DEVICE_DESCRIPTIONS=desktop computer with monitor and keyboard, inkjet printer with paper tray'],
+      ['standalone_vs_networked', ''], ['wired_vs_wireless', ''],
+      ['microbit_device', 'TARGET_COMPONENT=button A'],
+      ['electronic_form', 'QUESTION_TEXT=What do you have?; OPTION_COUNT=2; OPTION_LIST=Pencils, Ruler; FIELD_LABEL=How many?'],
+      ['makecode_blocks_ai', 'BLOCK_SEQUENCE=on button A pressed\\n  show string Hello'],
+      ['flowchart', 'FLOWCHART_STEPS=START → Process: Get a number → Decision: Is number > 10? → Yes: Process: Print Big → END; No: Process: Print Small → END'],
+    ];
+    for (const [kind, prompt] of old) expect(generateSvgFromPrompt(kind, prompt)).toContain('<svg');
+  });
+});
 
 describe('generatePictogram', () => {
   it('returns valid SVG with title and data', () => {
@@ -265,14 +328,25 @@ describe('generateGridPath', () => {
     expect(svg).toContain('<svg');
     expect(svg).toContain('Start');
     expect(svg).toContain('Stop');
-    // Path cells should be colored
-    expect(svg).toContain('#93c5fd');
+    // Path cells are shaded in a grey that survives a photocopy
+    expect(svg).toContain('#d1d5db');
   });
 
   it('renders empty grid without path', () => {
     const svg = generateGridPath({ rows: 3, cols: 3 });
     expect(svg).toContain('<svg');
     // All cells white
-    expect(svg).not.toContain('#93c5fd');
+    expect(svg).not.toContain('#d1d5db');
+  });
+});
+
+describe('flowchart layout', () => {
+  it('joins the No branch below its own box', () => {
+    const svg = generateSvgFromPrompt('flowchart', 'start: Start\ndecision: Is it on? | yes: next | no: Switch it on\nprocess: Restart it\nend: Stop');
+    // Side box: x=300. The join arrow starts from its middle (x=385) and must begin under the box.
+    const side = svg.match(/<rect x="300" y="([\d.]+)" width="170" height="([\d.]+)"/)!;
+    const bottom = Number(side[1]) + Number(side[2]);
+    const join = svg.match(/<line x1="385" y1="([\d.]+)" x2="180"/)!;
+    expect(Number(join[1])).toBeGreaterThan(bottom + 8);
   });
 });

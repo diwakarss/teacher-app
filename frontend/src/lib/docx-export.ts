@@ -21,6 +21,9 @@ import type {
   ITableCellBorders,
 } from 'docx';
 import type { PaperSection, FlexibleQuestion } from './prompts/question-paper-prompt';
+import { resolveImage } from './image-resolver';
+import { optionText } from './question-paper/layout';
+import { matchColumns } from './question-paper/match-columns';
 
 interface ExportPaperInput {
   name: string;
@@ -105,6 +108,29 @@ function imageRun(bytes: Uint8Array, widthPx: number): ImageRun {
   });
 }
 
+/** Word cannot show our SVG pictures everywhere, so they go in as sharp PNGs. */
+async function svgToPng(svg: string): Promise<{ bytes: Uint8Array; width: number } | null> {
+  const width = Number(svg.match(/<svg[^>]*\swidth="([\d.]+)"/)?.[1]);
+  const height = Number(svg.match(/<svg[^>]*\sheight="([\d.]+)"/)?.[1]);
+  if (!width || !height) return null;
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  const SCALE = 3; // about 300 dots per inch on paper
+  canvas.width = width * SCALE;
+  canvas.height = height * SCALE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return { bytes: b64ToUint8Array(canvas.toDataURL('image/png').split(',')[1]), width };
+}
+
+interface PaperImage {
+  bytes: Uint8Array;
+  width: number;
+}
+
 // ── Question renderer ────────────────────────────────────────────────────────
 
 type DocChild = Paragraph | Table;
@@ -113,32 +139,27 @@ function renderQuestion(
   q: FlexibleQuestion,
   letter: string,
   qType: string,
-  imageMap: Map<string, Uint8Array>,
+  imageMap: Map<string, PaperImage>,
 ): DocChild[] {
   const out: DocChild[] = [];
   const marksLabel = `  (${q.marks} mark${q.marks !== 1 ? 's' : ''})`;
-  const imgBytes = imageMap.get(`${letter}${q.number}`);
+  const picture = imageMap.get(`${letter}${q.number}`);
 
   out.push(new Paragraph({
     spacing: { before: 100, after: 60 },
     children: [
       t(`${letter}${q.number}. `, true, 22),
-      t(q.text),
+      ...q.text.split('\n').map((l, i) => new TextRun({ text: l, size: 22, break: i ? 1 : 0 })),
       t(marksLabel, false, 20, '666666', true),
     ],
   }));
 
   // Image
-  if (imgBytes) {
+  if (picture) {
     out.push(new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 60, after: 60 },
-      children: [imageRun(imgBytes, 320)],
-    }));
-  } else if (q.image) {
-    out.push(new Paragraph({
-      spacing: { after: 60 },
-      children: [t(`[Image: ${q.image.alt}]`, false, 20, '888888', true)],
+      children: [imageRun(picture.bytes, Math.min(picture.width, 540))],
     }));
   }
 
@@ -148,68 +169,45 @@ function renderQuestion(
       out.push(new Paragraph({
         indent: { left: convertInchesToTwip(0.3) },
         spacing: { after: 40 },
-        children: [t(`(${OPT_LETTERS[i]}) ${opt}`)],
+        children: [t(`(${OPT_LETTERS[i]}) ${optionText(opt)}`)],
       }));
     });
   }
 
-  // Match table
-  if (qType === 'match' && q.items?.length) {
-    out.push(new Table({
-      width: { size: 80, type: WidthType.PERCENTAGE },
-      borders: TABLE_BORDERS_SOLID,
-      rows: [
-        new TableRow({
-          children: [
-            new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'DDDDDD' }, children: [new Paragraph({ children: [t('Column A', true, 20)] })] }),
-            new TableCell({ borders: CELL_BORDERS_SOLID, shading: { type: ShadingType.SOLID, color: 'DDDDDD' }, children: [new Paragraph({ children: [t('Column B', true, 20)] })] }),
-          ],
-        }),
-        ...q.items.map(item => {
-          const [a, b = ''] = item.split(/\s*[-–]\s*/, 2);
-          return new TableRow({
-            children: [
-              new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(a.trim())] })] }),
-              new TableCell({ borders: CELL_BORDERS_SOLID, children: [new Paragraph({ children: [t(b.trim())] })] }),
-            ],
-          });
-        }),
-      ],
-    }));
-    out.push(spacer(60));
-  }
-
-  // Comparison table
-  if (qType === 'comparison_table' && q.tableHeaders?.length) {
+  const cell = (text: string, head = false) => new TableCell({
+    borders: CELL_BORDERS_SOLID,
+    ...(head ? { shading: { type: ShadingType.SOLID, color: 'DDDDDD' } } : {}),
+    children: [new Paragraph({ children: [t(text, head, head ? 20 : 22)] })],
+  });
+  const addTable = (head: string[], rows: string[][]) => {
     out.push(new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
       borders: TABLE_BORDERS_SOLID,
-      rows: [
-        new TableRow({
-          children: q.tableHeaders.map(h => new TableCell({
-            borders: CELL_BORDERS_SOLID,
-            shading: { type: ShadingType.SOLID, color: 'DDDDDD' },
-            children: [new Paragraph({ children: [t(h, true, 20)] })],
-          })),
-        }),
-        ...(q.tableRows ?? []).map((row: unknown) => {
-          const cells = Array.isArray(row) ? row.map(String)
-            : typeof row === 'object' && row !== null ? Object.values(row as Record<string, unknown>).map(String)
-            : [String(row)];
-          return new TableRow({
-            children: cells.map(c => new TableCell({
-              borders: CELL_BORDERS_SOLID,
-              children: [new Paragraph({ children: [t(c || '___________')] })],
-            })),
-          });
-        }),
-      ],
+      rows: [head, ...rows].map((r, i) => new TableRow({ children: r.map((c) => cell(c, i === 0)) })),
     }));
     out.push(spacer(60));
+  };
+
+  if (qType === 'match' && q.items?.length) {
+    const { left, right } = matchColumns(q.items);
+    addTable(['Column A', 'Column B'], left.map((term, i) => [`${i + 1}. ${term}`, `${'abcdefghijklmnopqrstuvwxyz'[i]}. ${right[i]}`]));
+  } else if (q.items?.length) {
+    out.push(new Paragraph({ spacing: { before: 40, after: 60 }, children: [t(q.items.join('     '))] }));
+  }
+  // One empty column for each group, tall enough to write in
+  if (q.categories?.length) addTable(q.categories, Array.from({ length: 4 }, () => q.categories!.map(() => '')));
+
+  if (qType === 'true_false') {
+    out.push(new Paragraph({ indent: { left: convertInchesToTwip(0.3) }, spacing: { after: 60 }, children: [t('True   /   False')] }));
+  }
+
+  if (q.tableHeaders?.length) {
+    addTable(q.tableHeaders, (q.tableRows ?? []).map((row: unknown) =>
+      (Array.isArray(row) ? row : typeof row === 'object' && row !== null ? Object.values(row) : [row]).map((c) => String(c ?? ''))));
   }
 
   // Answer lines
-  if (q.answerLines && q.answerLines > 0) {
+  if (qType !== 'true_false' && q.answerLines && q.answerLines > 0) {
     for (let i = 0; i < q.answerLines; i++) {
       out.push(new Paragraph({
         border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: '999999', space: 2 } },
@@ -233,14 +231,16 @@ export async function exportToDocx(input: ExportPaperInput): Promise<void> {
   );
 
   // Build image map
-  const imageMap = new Map<string, Uint8Array>();
+  const imageMap = new Map<string, PaperImage>();
   for (let si = 0; si < input.sections.length; si++) {
     const letter = SECTION_LETTERS[si] ?? `S${si + 1}`;
     for (const q of input.sections[si].questions) {
-      if (q.image?.base64Data) {
-        try { imageMap.set(`${letter}${q.number}`, b64ToUint8Array(q.image.base64Data)); }
-        catch { /* skip */ }
-      }
+      if (!q.image) continue;
+      const image = resolveImage(q.image);
+      const picture = image.svgData
+        ? await svgToPng(image.svgData)
+        : image.base64Data ? { bytes: b64ToUint8Array(image.base64Data), width: 320 } : null;
+      if (picture) imageMap.set(`${letter}${q.number}`, picture);
     }
   }
 

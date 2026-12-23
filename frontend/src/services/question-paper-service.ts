@@ -1,16 +1,20 @@
 import { getDb, persistDb } from '@/lib/db/database';
 import type { QuestionPaper, NewQuestionPaper } from '@/lib/db/schema';
 import type {
+  FlexibleQuestion,
   QuestionPaperOutput,
   PaperSection,
   PaperFormat,
   SectionConfig,
 } from '@/lib/prompts/question-paper-prompt';
 import {
-  parseQuestionPaperResponse,
   getDefaultSections,
   PAPER_FORMAT_PRESETS,
 } from '@/lib/prompts/question-paper-prompt';
+import { makeIllustration } from '@/lib/image-resolver';
+import { buildAnswerKey } from '@/lib/question-paper/layout';
+import { makeQuestionPaper, type PaperReport, type Stage } from '@/lib/question-paper/pipeline';
+import type { GenerateRequest } from '@/app/api/generate/route';
 import { v4 as uuid } from 'uuid';
 
 export type QuestionPaperDifficulty = 'easy' | 'medium' | 'hard' | 'mixed';
@@ -34,6 +38,36 @@ export interface QuestionPaperWithParsed extends QuestionPaper {
   parsedChapterIds: string[];
   parsedSections: PaperSection[];
   parsedAnswerKey: Array<{ questionNumber: string; answer: string }>;
+}
+
+/** Enough to cover years of papers, small enough to compare in an instant. */
+const EARLIER_QUESTION_LIMIT = 600;
+// Printed on the paper by the app; never sent to the model.
+const DEFAULT_SCHOOL_NAME = 'Delhi Public School Bangalore East';
+
+async function askModel(body: GenerateRequest): Promise<string> {
+  const response = await fetch('/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    let errorMsg = `Failed to generate question paper (${response.status})`;
+    try {
+      const error = await response.json();
+      errorMsg = error.error || errorMsg;
+    } catch {
+      // Response wasn't JSON (e.g. HTML error page from timeout)
+    }
+    throw new Error(errorMsg);
+  }
+
+  const data = await response.json();
+  if (!data.success || !data.content) {
+    throw new Error('Generation failed: No content returned');
+  }
+  return data.content as string;
 }
 
 // ── Row mapper ──────────────────────────────────────────────────────────────
@@ -193,14 +227,35 @@ export const questionPaperService = {
     await persistDb();
   },
 
+  /** Questions from every saved paper of this subject, newest first. */
+  async getEarlierQuestions(subjectId: string): Promise<FlexibleQuestion[]> {
+    const papers = await this.getBySubjectId(subjectId);
+    return papers.flatMap((paper) => {
+      try {
+        const sections = JSON.parse(paper.sections) as PaperSection[];
+        return sections.flatMap((s) => s.questions ?? []).filter((q) => q?.text);
+      } catch {
+        return []; // one unreadable old paper must not stop a new one
+      }
+    });
+  },
+
+  /**
+   * Write, check, have a second examiner solve it, and replace what failed.
+   * `alreadyShown` holds papers made in this visit but not saved, so that
+   * "Regenerate" gives new questions too.
+   */
   async generate(
-    params: GenerateQuestionPaperParams
-  ): Promise<QuestionPaperOutput> {
-    const response = await fetch('/api/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type: 'question_paper',
+    params: GenerateQuestionPaperParams,
+    options: { alreadyShown?: FlexibleQuestion[]; onStage?: (stage: Stage) => void } = {}
+  ): Promise<{ paper: QuestionPaperOutput; report: PaperReport }> {
+    const earlier = [
+      ...(options.alreadyShown ?? []),
+      ...(await this.getEarlierQuestions(params.subjectId)),
+    ].slice(0, EARLIER_QUESTION_LIMIT);
+
+    return makeQuestionPaper(
+      {
         chaptersContent: params.chaptersContent,
         subjectName: params.subjectName,
         grade: params.grade,
@@ -209,32 +264,17 @@ export const questionPaperService = {
         difficulty: params.difficulty,
         paperFormat: params.paperFormat,
         sections: params.sections,
-        schoolName: params.schoolName,
-      }),
-    });
-
-    if (!response.ok) {
-      let errorMsg = `Failed to generate question paper (${response.status})`;
-      try {
-        const error = await response.json();
-        errorMsg = error.error || errorMsg;
-      } catch {
-        // Response wasn't JSON (e.g. HTML error page from timeout)
+        schoolName: params.schoolName ?? DEFAULT_SCHOOL_NAME,
+        earlier,
+      },
+      {
+        write: (input) => askModel({ type: 'question_paper', ...input }),
+        review: (input) => askModel({ type: 'question_paper_review', ...input }),
+        repair: (input) => askModel({ type: 'question_paper_repair', ...input }),
+        illustrate: makeIllustration,
+        onStage: options.onStage,
       }
-      throw new Error(errorMsg);
-    }
-
-    const data = await response.json();
-    if (!data.success || !data.content) {
-      throw new Error('Generation failed: No content returned');
-    }
-
-    const parsed = parseQuestionPaperResponse(data.content);
-    if (!parsed) {
-      throw new Error('Failed to parse AI response');
-    }
-
-    return parsed;
+    );
   },
 
   async saveGenerated(
@@ -255,14 +295,16 @@ export const questionPaperService = {
   },
 
   parsePaper(paper: QuestionPaper): QuestionPaperWithParsed {
+    const sections = JSON.parse(paper.sections) as PaperSection[];
     return {
       ...paper,
       parsedChapterIds: JSON.parse(paper.chapterIds) as string[],
-      parsedSections: JSON.parse(paper.sections) as PaperSection[],
-      parsedAnswerKey: JSON.parse(paper.answerKey) as Array<{
-        questionNumber: string;
-        answer: string;
-      }>,
+      parsedSections: sections,
+      // Worked out from the questions, so papers saved with a wrong key are right too.
+      parsedAnswerKey: buildAnswerKey(
+        sections,
+        JSON.parse(paper.answerKey) as Array<{ questionNumber: string; answer: string }>
+      ),
     };
   },
 

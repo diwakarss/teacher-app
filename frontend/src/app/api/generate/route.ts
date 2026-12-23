@@ -3,12 +3,23 @@ import { ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { createBedrockClient, MODEL_ID, SONNET_MODEL_ID } from '@/lib/bedrock-client';
 import { buildLessonPlanPrompt } from '@/lib/prompts/lesson-plan-prompt';
 import { buildQuestionPaperPrompt } from '@/lib/prompts/question-paper-prompt';
-import type { SectionConfig, PaperFormat } from '@/lib/prompts/question-paper-prompt';
+import type { QuestionPaperPromptInput } from '@/lib/prompts/question-paper-prompt';
+import {
+  buildRepairPrompt,
+  buildReviewPrompt,
+  type RepairPromptInput,
+  type ReviewPromptInput,
+} from '@/lib/prompts/question-paper-review-prompt';
 import { buildFeedbackPrompt, type FeedbackRequest } from '@/lib/prompts/feedback-prompt';
 
 export const maxDuration = 60;
 
-export type GenerationType = 'lesson_plan' | 'question_paper' | 'feedback';
+export type GenerationType =
+  | 'lesson_plan'
+  | 'question_paper'
+  | 'question_paper_review'
+  | 'question_paper_repair'
+  | 'feedback';
 
 export type { FeedbackRequest };
 
@@ -21,20 +32,25 @@ export interface LessonPlanRequest {
   customObjectives?: string[];
 }
 
-export interface QuestionPaperRequest {
-  type: 'question_paper';
-  chaptersContent: { name: string; content: string }[];
-  subjectName: string;
-  grade: string;
-  totalMarks: number;
-  duration: number;
-  difficulty: 'easy' | 'medium' | 'hard' | 'mixed';
-  paperFormat: PaperFormat;
-  sections: SectionConfig[];
-  schoolName?: string;
-}
+export type QuestionPaperRequest = { type: 'question_paper' } & Omit<QuestionPaperPromptInput, 'schoolName'>;
+/** A second examiner solves the paper without seeing the closed answers. */
+export type QuestionPaperReviewRequest = { type: 'question_paper_review' } & ReviewPromptInput;
+/** Replaces only the questions that failed a check. */
+export type QuestionPaperRepairRequest = { type: 'question_paper_repair' } & RepairPromptInput;
 
-export type GenerateRequest = LessonPlanRequest | QuestionPaperRequest | FeedbackRequest;
+export type GenerateRequest =
+  | LessonPlanRequest
+  | QuestionPaperRequest
+  | QuestionPaperReviewRequest
+  | QuestionPaperRepairRequest
+  | FeedbackRequest;
+
+/** Writing needs variety; checking needs the same careful answer every time. */
+const PAPER_TEMPERATURE: Record<string, number> = {
+  question_paper: 0.8,
+  question_paper_repair: 0.8,
+  question_paper_review: 0,
+};
 
 export interface GenerateResponse {
   success: boolean;
@@ -73,8 +89,12 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
         difficulty: body.difficulty,
         paperFormat: body.paperFormat,
         sections: body.sections,
-        schoolName: body.schoolName,
+        earlierQuestions: body.earlierQuestions,
       });
+    } else if (body.type === 'question_paper_review') {
+      prompt = buildReviewPrompt(body);
+    } else if (body.type === 'question_paper_repair') {
+      prompt = buildRepairPrompt(body);
     } else {
       return NextResponse.json(
         { success: false, error: 'Invalid generation type' },
@@ -83,7 +103,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
     }
 
     // Use Sonnet for question papers (complex structured output), Haiku for others
-    const isQuestionPaper = body.type === 'question_paper';
+    const isQuestionPaper = body.type in PAPER_TEMPERATURE;
     const command = new ConverseCommand({
       modelId: isQuestionPaper ? SONNET_MODEL_ID : MODEL_ID,
       messages: [
@@ -94,7 +114,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
       ],
       inferenceConfig: {
         maxTokens: isQuestionPaper ? 8192 : 4096,
-        temperature: isQuestionPaper ? 0.4 : 0.7,
+        temperature: PAPER_TEMPERATURE[body.type] ?? 0.7,
       },
     });
 
