@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import type { QuestionImage, PaperSection } from './prompts/question-paper-prompt';
-import { PictureError, generateSvgFromPrompt } from './svg-generators';
+import { generateSvgFromPrompt } from './svg-generators';
 
 /** Draw one picture. A spec that cannot be drawn truthfully stays without one. */
 export function resolveImage(image: QuestionImage): QuestionImage {
@@ -15,8 +15,8 @@ export function resolveImage(image: QuestionImage): QuestionImage {
   try {
     return { ...image, svgData: generateSvgFromPrompt(image.kind, image.prompt) };
   } catch (e) {
-    if (!(e instanceof PictureError)) throw e;
-    console.warn(`Picture "${image.kind}" could not be drawn: ${e.message}`);
+    // One bad picture must not keep a paper from opening or printing.
+    console.warn(`Picture "${image.kind}" could not be drawn:`, e);
     return image;
   }
 }

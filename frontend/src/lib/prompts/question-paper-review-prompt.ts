@@ -12,6 +12,7 @@ import {
 } from './question-paper-prompt';
 import { PICTURE_GUIDE } from '@/lib/question-paper/picture-guide';
 import { readChapter, teachingText, type ChapterInput } from '@/lib/question-paper/chapter-source';
+import { toText } from '@/lib/question-paper/clean-reply';
 import { gradeLevel, type ThinkingLevel } from '@/lib/question-paper/grade-level';
 import { optionText, sectionLetter } from '@/lib/question-paper/layout';
 import { matchColumns } from '@/lib/question-paper/match-columns';
@@ -145,21 +146,33 @@ export interface ReviewVerdict {
   problem: string;
 }
 
+/** The reviewer may say "no problem" with a word, null or false. */
+const noProblem = (said: unknown) =>
+  typeof said === 'boolean' || /^(none|no|nil|n\/?a|no problems?|ok|-)?\.?$/i.test(toText(said));
+
 export function parseReview(response: string): ReviewVerdict[] | null {
   try {
     const json = response.match(/\{[\s\S]*\}/)?.[0];
     if (!json) return null;
-    const list = (JSON.parse(json) as { questions?: Partial<ReviewVerdict>[] }).questions;
-    if (!Array.isArray(list)) return null;
+    const found = (JSON.parse(json) as { questions?: unknown } | null)?.questions;
+    if (!found || typeof found !== 'object') return null;
+    // Sometimes sent as { "A1": {...} } in place of a list
+    const list = (
+      Array.isArray(found)
+        ? found
+        : Object.entries(found).map(([id, v]) => ({ id, ...(v as Record<string, unknown>) }))
+    ) as Record<keyof ReviewVerdict, unknown>[];
     return list
-      .filter((v) => typeof v.id === 'string')
+      .filter((v) => v && typeof v === 'object' && toText(v.id))
       .map((v) => ({
-        id: v.id!,
-        answers: Array.isArray(v.answers) ? v.answers.map(String) : [],
-        answerWrong: v.answerWrong === true,
-        level: (['recall', 'apply', 'reason'] as const).find((l) => l === v.level),
-        suits: String(v.suits ?? 'yes'),
-        problem: String(v.problem ?? '').trim(),
+        id: toText(v.id).toUpperCase(),
+        answers: (Array.isArray(v.answers) ? v.answers : [v.answers]).map(toText).filter(Boolean),
+        answerWrong: /^true$/i.test(toText(v.answerWrong)),
+        level: (['recall', 'apply', 'reason'] as const).find(
+          (l) => l === toText(v.level).toLowerCase()
+        ),
+        suits: toText(v.suits).toLowerCase() || 'yes',
+        problem: noProblem(v.problem) ? '' : toText(v.problem),
       }));
   } catch {
     return null;
@@ -222,12 +235,17 @@ Each question:
 ${QUESTION_SHAPE}`;
 }
 
-export function parseRepair(response: string): Record<string, FlexibleQuestion> | null {
+/** New questions by id, still as the model sent them; the caller cleans each one. */
+export function parseRepair(response: string): Record<string, unknown> | null {
   try {
     const json = response.match(/\{[\s\S]*\}/)?.[0];
     if (!json) return null;
-    const found = (JSON.parse(json) as { questions?: Record<string, FlexibleQuestion> }).questions;
-    return found && typeof found === 'object' ? found : null;
+    const found = (JSON.parse(json) as { questions?: unknown } | null)?.questions;
+    if (!found || typeof found !== 'object') return null;
+    const entries = Array.isArray(found)
+      ? found.map((q) => [toText((q as { id?: unknown } | null)?.id), q] as const)
+      : Object.entries(found);
+    return Object.fromEntries(entries.map(([id, q]) => [id.toUpperCase(), q]));
   } catch {
     return null;
   }

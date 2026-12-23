@@ -25,10 +25,14 @@ import {
 } from '@/lib/prompts/question-paper-review-prompt';
 import { PictureError, generateSvgFromPrompt } from '@/lib/svg-generators';
 import { readChapter } from './chapter-source';
+import { cleanQuestion } from './clean-reply';
 import { createChecker, wordBank, type Problem } from './checks';
 import { thinkingMix, type ThinkingLevel } from './grade-level';
 import { buildAnswerKey, printedAnswer, questionsNeeded, sectionLetter } from './layout';
 import { answerText, filledText, words } from './similarity';
+
+/** A message written for the teacher; safe to show as it is. */
+export class PaperError extends Error {}
 
 export type Stage = 'writing' | 'checking' | 'improving';
 
@@ -90,31 +94,18 @@ function shapeSections(output: QuestionPaperOutput, input: PipelineInput): Paper
   });
 }
 
+/** A reply of the model as a question of this section. */
 function tidy(
-  q: FlexibleQuestion,
+  q: unknown,
   section: PaperSection,
   number: number,
   marks: number
 ): FlexibleQuestion {
-  const out: FlexibleQuestion = {
-    ...q,
-    number,
-    marks,
-    type: section.questionType,
-    text: String(q.text ?? '').trim(),
-  };
+  const out: FlexibleQuestion = { ...cleanQuestion(q, section.questionType), number, marks };
+  // Only our own code draws pictures and writes notes to the teacher.
   delete out.needsCheck;
-  for (const key of ['options', 'items', 'categories', 'tableHeaders', 'tableRows'] as const) {
-    if (!Array.isArray(out[key]) || out[key]!.length === 0) delete out[key];
-  }
-  if (!out.image?.kind || !(out.image.prompt || out.image.kind === 'wired_vs_wireless'))
-    delete out.image;
-  else
-    out.image = {
-      kind: out.image.kind,
-      prompt: String(out.image.prompt ?? ''),
-      alt: out.image.alt || 'Picture for this question',
-    };
+  delete out.image?.svgData;
+  delete out.image?.base64Data;
   return out;
 }
 
@@ -240,8 +231,9 @@ async function drawPictures(sections: PaperSection[], steps: PipelineSteps): Pro
       try {
         q.image.svgData = generateSvgFromPrompt(q.image.kind, q.image.prompt);
       } catch (e) {
-        if (!(e instanceof PictureError)) throw e;
-        problems.push({ id, reason: `its picture cannot be drawn: ${e.message}` });
+        // A spec our code trips over is one more spec that cannot be drawn.
+        const why = e instanceof PictureError ? e.message : 'its fields are not in the right form';
+        problems.push({ id, reason: `its picture cannot be drawn: ${why}` });
       }
     }
   }
@@ -262,7 +254,7 @@ export async function makeQuestionPaper(
   // A reply that is cut off or badly formed gets one more try.
   const output = (await ask()) ?? (await ask());
   if (!output)
-    throw new Error('The paper could not be read. Please try again, or ask for fewer questions.');
+    throw new PaperError('The paper came back incomplete. Please try again.');
 
   const sections = shapeSections(output, input);
   const checker = createChecker({
@@ -346,10 +338,10 @@ export async function makeQuestionPaper(
       const bank = wordBank(section);
       section.questions = section.questions.map((old) => {
         const id = `${sectionLetter(si)}${old.number}`;
-        if (!ids.includes(id) || !fixes[id]?.text) return old;
+        const next = tidy(fixes[id], section, old.number, old.marks);
+        if (!ids.includes(id) || !next.text) return old;
         toReview!.add(id);
         report.replaced++;
-        const next = tidy(fixes[id], section, old.number, old.marks);
         // The bank belongs to the section; a replacement must not lose or change it.
         if (section.questionType === 'fill_blank_word_bank' && bank.length) {
           delete next.options;

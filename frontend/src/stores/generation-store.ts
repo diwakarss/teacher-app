@@ -13,7 +13,11 @@ import { initializeDb } from '@/lib/db/database';
 import type { LessonPlan, QuestionPaper } from '@/lib/db/schema';
 import type { LessonPlanOutput } from '@/lib/prompts/lesson-plan-prompt';
 import type { FlexibleQuestion, QuestionPaperOutput } from '@/lib/prompts/question-paper-prompt';
-import type { PaperReport, Stage } from '@/lib/question-paper/pipeline';
+import { PaperError, type PaperReport, type Stage } from '@/lib/question-paper/pipeline';
+
+/** Only messages written for the teacher are shown; the rest goes to the console. */
+const plainMessage = (error: unknown, otherwise: string) =>
+  error instanceof PaperError ? error.message : otherwise;
 
 interface GenerationState {
   // Lesson Plans
@@ -220,7 +224,7 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       set({ questionPapers: papers, loading: false });
     } catch (error) {
       console.error('Failed to load question papers:', error);
-      set({ error: (error as Error).message, loading: false });
+      set({ error: plainMessage(error, 'The papers could not be opened. Please try again.'), loading: false });
     }
   },
 
@@ -230,13 +234,13 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       await initializeDb();
       const paper = await questionPaperService.getById(id);
       if (!paper) {
-        throw new Error('Question paper not found');
+        throw new PaperError('Question paper not found');
       }
       const parsed = questionPaperService.parsePaper(paper);
       set({ currentQuestionPaper: parsed, loading: false });
     } catch (error) {
       console.error('Failed to load question paper:', error);
-      set({ error: (error as Error).message, loading: false });
+      set({ error: plainMessage(error, 'This paper could not be opened. Please try again.'), loading: false });
     }
   },
 
@@ -265,7 +269,11 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       }));
     } catch (error) {
       console.error('Failed to generate question paper:', error);
-      set({ error: (error as Error).message, generating: false, questionPaperStage: null });
+      set({
+        error: plainMessage(error, 'The paper could not be made this time. Please try again.'),
+        generating: false,
+        questionPaperStage: null,
+      });
       throw error;
     }
   },
@@ -292,7 +300,7 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       return saved;
     } catch (error) {
       console.error('Failed to save question paper:', error);
-      set({ error: (error as Error).message, loading: false });
+      set({ error: plainMessage(error, 'The paper could not be saved. Please try again.'), loading: false });
       throw error;
     }
   },
@@ -316,7 +324,7 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       return updated;
     } catch (error) {
       console.error('Failed to update question paper:', error);
-      set({ error: (error as Error).message, loading: false });
+      set({ error: plainMessage(error, 'The change could not be saved. Please try again.'), loading: false });
       throw error;
     }
   },
@@ -336,7 +344,7 @@ export const useGenerationStore = create<GenerationState>((set, get) => ({
       }));
     } catch (error) {
       console.error('Failed to delete question paper:', error);
-      set({ error: (error as Error).message, loading: false });
+      set({ error: plainMessage(error, 'The paper could not be deleted. Please try again.'), loading: false });
       throw error;
     }
   },
