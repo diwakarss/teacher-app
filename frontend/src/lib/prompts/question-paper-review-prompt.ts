@@ -209,7 +209,11 @@ ${input.broken
   .map(({ id, question }) => {
     const reasons = input.problems.filter((p) => p.id === id).map((p) => `  - ${p.reason}`);
     const bank = input.wordBanks[id.replace(/\d+$/, '')];
-    return `### ${id}\nWrong with it:\n${reasons.join('\n')}${bank ? `\nWord bank of the section: ${bank.join(', ')}. Use one of these words as the answer, one that no other question uses.` : ''}\n${JSON.stringify({ ...question, image: question.image ? { kind: question.image.kind, prompt: question.image.prompt, alt: question.image.alt } : undefined, needsCheck: undefined })}`;
+    const size =
+      question.type === 'match'
+        ? `\n"items" must have EXACTLY ${question.marks} pairs, one for each mark.`
+        : '';
+    return `### ${id}${size}\nWrong with it:\n${reasons.join('\n')}${bank ? `\nWord bank of the section: ${bank.join(', ')}. Use one of these words as the answer, one that no other question uses.` : ''}\n${JSON.stringify({ ...question, image: question.image ? { kind: question.image.kind, prompt: question.image.prompt, alt: question.image.alt } : undefined, needsCheck: undefined })}`;
   })
   .join('\n\n')}
 

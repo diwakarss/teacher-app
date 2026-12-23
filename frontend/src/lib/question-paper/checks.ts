@@ -19,6 +19,8 @@ export interface Problem {
   /** Printed number, e.g. "B3". */
   id: string;
   reason: string;
+  /** Fewer match pairs than marks: the question may not go out like this. */
+  missing?: { have: number; need: number };
 }
 
 export interface CheckContext {
@@ -36,6 +38,18 @@ const BOOK_WORDS =
   /\b(in|from|on|of) (the|your) (book|textbook|chapter|lesson|page|text ?book|passage above)\b|\bpage \d+\b|\bas (you )?(learned|learnt|read) in\b/i;
 
 const norm = (s: string) => words(s).join(' ');
+
+/** Match the Following: one pair for each mark. */
+function pairCountProblem(q: FlexibleQuestion, marks: number): Omit<Problem, 'id'> | null {
+  const have = q.items?.length ?? 0;
+  if (q.type !== 'match' || have === marks) return null;
+  return have < marks
+    ? {
+        reason: `it has ${have} pairs, but ${marks} marks need ${marks}; keep the good pairs and add ${marks - have} more, so that "items" has exactly ${marks}`,
+        missing: { have, need: marks },
+      }
+    : { reason: `it has ${have} pairs, but ${marks} marks need exactly ${marks}` };
+}
 
 function typeProblems(q: FlexibleQuestion, marks: number, bank: string[]): string[] {
   const out: string[] = [];
@@ -83,8 +97,6 @@ function typeProblems(q: FlexibleQuestion, marks: number, bank: string[]): strin
     }
     case 'match': {
       const pairs = (q.items ?? []).map(splitPair);
-      if (pairs.length !== marks)
-        out.push(`there must be ${marks} pairs, but there are ${pairs.length}`);
       if (pairs.some(([a, b]) => !a || !b))
         out.push('every item must be written as "Term - Description"');
       if (
@@ -200,6 +212,8 @@ export function createChecker(context: CheckContext): Checker {
           const id = `${sectionLetter(si)}${q.number}`;
           const add = (reason: string) => problems.push({ id, reason });
 
+          const count = pairCountProblem(q, need.marks);
+          if (count) problems.push({ id, ...count });
           typeProblems(q, need.marks, bank).forEach(add);
           languageProblems(q, context.grade).forEach(add);
           pictureProblems(q).forEach(add);

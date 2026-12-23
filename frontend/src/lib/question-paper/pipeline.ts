@@ -25,10 +25,11 @@ import {
 } from '@/lib/prompts/question-paper-review-prompt';
 import { PictureError, generateSvgFromPrompt } from '@/lib/svg-generators';
 import { readChapter } from './chapter-source';
-import { cleanQuestion } from './clean-reply';
+import { cleanQuestion, joinMatch } from './clean-reply';
 import { createChecker, wordBank, type Problem } from './checks';
 import { thinkingMix, type ThinkingLevel } from './grade-level';
 import { buildAnswerKey, printedAnswer, questionsNeeded, sectionLetter } from './layout';
+import { splitPair } from './match-columns';
 import { answerText, filledText, words } from './similarity';
 
 /** A message written for the teacher; safe to show as it is. */
@@ -59,6 +60,8 @@ export interface PaperReport {
 }
 
 const MAX_REPAIR_ROUNDS = 2;
+/** More tries, only for a match question that still has fewer pairs than marks. */
+const MAX_FILL_ROUNDS = 2;
 const MAX_ILLUSTRATIONS = 2;
 
 /** One line that tells the model what a question was about. */
@@ -86,8 +89,10 @@ function shapeSections(output: QuestionPaperOutput, input: PipelineInput): Paper
       totalMarks: config.count * config.marksEach,
       questions: [],
     };
+    const list = given?.questions ?? [];
+    const sent = config.questionType === 'match' && list.length > 1 ? [joinMatch(list)] : list;
     section.questions = Array.from({ length: need.questions }, (_, k) => {
-      const q = given?.questions?.[k];
+      const q = sent[k];
       return q ? tidy(q, section, k + 1, need.marks) : emptyQuestion(section, k + 1, need.marks);
     });
     return section;
@@ -106,7 +111,26 @@ function tidy(
   delete out.needsCheck;
   delete out.image?.svgData;
   delete out.image?.base64Data;
+  if (out.type === 'match') {
+    // A term without its meaning is no pair, and a pair without a mark is one too many.
+    const pairs = (out.items ?? []).filter((item) => splitPair(item).every(Boolean));
+    out.items = pairs.slice(0, marks);
+  }
   return out;
+}
+
+/** A new match question with too few pairs keeps the good ones we already had. */
+function keepPairs(next: FlexibleQuestion, old: FlexibleQuestion): FlexibleQuestion {
+  if (next.type !== 'match') return next;
+  const plain = (item: string) => splitPair(item).map((side) => words(side).join(' '));
+  const items = [...(next.items ?? [])];
+  for (const item of old.items ?? []) {
+    if (items.length >= next.marks) break;
+    const [term, meaning] = plain(item);
+    const known = items.map(plain).some(([t, m]) => t === term || m === meaning);
+    if (term && meaning && !known) items.push(item);
+  }
+  return { ...next, text: next.text || old.text, ...(items.length ? { items } : {}) };
 }
 
 /** The second examiner's findings, as problems the repair step can act on. */
@@ -296,11 +320,15 @@ export async function makeQuestionPaper(
         ...levelProblems(sections, input.difficulty, new Set(problems.map((p) => p.id)))
       );
 
-    const ids = [...new Set(problems.map((p) => p.id))];
-    if (ids.length === 0 || round === MAX_REPAIR_ROUNDS) {
+    let ids = [...new Set(problems.map((p) => p.id))];
+    // After the usual rounds only missing match pairs are worth more tries.
+    const missing = new Set(problems.filter((p) => p.missing).map((p) => p.id));
+    const last = missing.size ? MAX_REPAIR_ROUNDS + MAX_FILL_ROUNDS : MAX_REPAIR_ROUNDS;
+    if (ids.length === 0 || round >= last) {
       report.open = problems;
       break;
     }
+    if (round >= MAX_REPAIR_ROUNDS) ids = [...missing];
 
     steps.onStage?.('improving');
     const all = sections.flatMap((s, si) =>
@@ -318,7 +346,7 @@ export async function makeQuestionPaper(
         chaptersContent: input.chaptersContent,
         subjectName: input.subjectName,
         grade: input.grade,
-        problems,
+        problems: problems.filter((p) => ids.includes(p.id)),
         broken: all.filter(({ id }) => ids.includes(id)),
         kept: all
           .filter(({ id }) => !ids.includes(id))
@@ -328,18 +356,20 @@ export async function makeQuestionPaper(
       })
       .then(parseRepair)
       .catch(() => null);
+    toReview = new Set();
     if (!fixes) {
+      if (missing.size) continue; // the call failed; the next round asks again
       report.open = problems;
       break;
     }
 
-    toReview = new Set();
     for (const [si, section] of sections.entries()) {
       const bank = wordBank(section);
       section.questions = section.questions.map((old) => {
         const id = `${sectionLetter(si)}${old.number}`;
-        const next = tidy(fixes[id], section, old.number, old.marks);
-        if (!ids.includes(id) || !next.text) return old;
+        if (!ids.includes(id) || !fixes[id]) return old;
+        const next = keepPairs(tidy(fixes[id], section, old.number, old.marks), old);
+        if (!next.text) return old;
         toReview!.add(id);
         report.replaced++;
         // The bank belongs to the section; a replacement must not lose or change it.
@@ -358,7 +388,15 @@ export async function makeQuestionPaper(
     for (const q of section.questions) {
       const id = `${sectionLetter(si)}${q.number}`;
       if (q.image && !q.image.svgData && !q.image.base64Data) delete q.image;
-      const reasons = [...new Set(report.open.filter((p) => p.id === id).map((p) => p.reason))];
+      const reasons = [
+        ...new Set(
+          report.open
+            .filter((p) => p.id === id)
+            .map(({ reason, missing: m }) =>
+              m ? `not complete, only ${m.have} of ${m.need} pairs; do not print it like this` : reason
+            )
+        ),
+      ];
       if (reasons.length) q.needsCheck = reasons.join('; ');
     }
   }

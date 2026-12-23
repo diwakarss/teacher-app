@@ -500,6 +500,69 @@ describe('makeQuestionPaper', () => {
     expect(out.sections[1].questions[1].needsCheck).toContain("book's own exercises");
   });
 
+  describe('match the following has one pair for each mark', () => {
+    const PAIRS = [
+      'algorithm - the list of steps for making a sandwich',
+      'program - what a toy robot follows after you load it',
+      'precise - telling a friend exactly how many hops to take',
+      'bug - the robot turns the wrong way at the tree',
+      'loop - clapping your hands again and again',
+    ];
+    const match = (items: unknown, over = {}) => ({ type: 'match', text: 'Match each word.', items, answer: '', ...over });
+    const make = (questions: unknown[], repairs: unknown[], marks = 5) => {
+      const repair = vi.fn(async (r: RepairPromptInput) => {
+        buildRepairPrompt(r);
+        const next = repairs.shift();
+        if (next === undefined) throw new Error('504');
+        return JSON.stringify({ questions: { A1: next } });
+      });
+      const review = vi.fn(async (r: ReviewPromptInput) => (buildReviewPrompt(r), '{"questions":[]}'));
+      const write = vi.fn(async () => JSON.stringify({ name: 'T', sections: [{ questions }] }));
+      return makeQuestionPaper(
+        { ...input, sections: [{ questionType: 'match', count: marks, marksEach: 1 }] },
+        steps({ write, review, repair })
+      ).then((r) => ({ ...r, repair, q: r.paper.sections[0].questions[0], n: r.paper.sections[0].questions[0].items?.length }));
+    };
+
+    it('asks for the exact number', () => {
+      const prompt = buildQuestionPaperPrompt({ ...input, sections: [{ questionType: 'match', count: 5, marksEach: 1 }] });
+      expect(prompt).toContain('EXACTLY 5 pairs');
+    });
+    it('puts pairs together that came as several questions', async () => {
+      const split = await make([match(PAIRS.slice(0, 3)), match(PAIRS.slice(3))], []);
+      expect([split.n, split.report.open]).toEqual([5, []]);
+      const oneEach = await make(PAIRS.map((p) => ({ text: splitPair(p)[0], answer: splitPair(p)[1] })), []);
+      expect(oneEach.q.items).toEqual(PAIRS);
+    });
+    it('reads pairs that sit in another field', async () => {
+      const [left, right] = [0, 1].map((side) => PAIRS.map((p) => splitPair(p)[side]));
+      for (const over of [{ pairs: PAIRS }, { columnA: left, columnB: right }, { tableRows: PAIRS.map(splitPair) }])
+        expect((await make([match([], over)], [])).q.items).toEqual(PAIRS);
+    });
+    it('gets the missing pairs and keeps the good ones', async () => {
+      for (const reply of [PAIRS.slice(3), PAIRS]) {
+        const r = await make([match(PAIRS.slice(0, 3))], [match(reply)]);
+        expect([...r.q.items!].sort()).toEqual([...PAIRS].sort());
+        expect(r.report.open).toEqual([]);
+        expect(r.repair.mock.calls[0][0].problems[0].reason).toContain('add 2 more');
+      }
+    });
+    it('goes on asking when a try brings too few', async () => {
+      const r = await make([match(PAIRS.slice(0, 3))], [match(PAIRS.slice(0, 3)), match([PAIRS[3]]), match(PAIRS.slice(0, 2)), match([PAIRS[4]])]);
+      expect([r.n, r.report.open, r.repair.mock.calls.length]).toEqual([5, [], 4]);
+    });
+    it('never shows a short question as complete', async () => {
+      const r = await make([match(PAIRS.slice(0, 3))], []);
+      expect(r.repair).toHaveBeenCalledTimes(4);
+      expect(r.report.open).toContainEqual(expect.objectContaining({ id: 'A1', missing: { have: 3, need: 5 } }));
+      expect(r.q.needsCheck).toContain('only 3 of 5 pairs');
+    });
+    it('leaves out a term without a meaning and a pair too many', async () => {
+      const r = await make([match([...PAIRS.slice(0, 2), 'robot', PAIRS[2], PAIRS[3]])], [], 3);
+      expect(r.q.items).toEqual(PAIRS.slice(0, 3));
+    });
+  });
+
   it('does not repeat a question from an earlier paper', async () => {
     const s = steps({
       repair: vi.fn(async () =>
