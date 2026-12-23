@@ -12,8 +12,14 @@ import {
   PAPER_FORMAT_PRESETS,
 } from '@/lib/prompts/question-paper-prompt';
 import { makeIllustration } from '@/lib/image-resolver';
+import { cleanSections, toText } from '@/lib/question-paper/clean-reply';
 import { buildAnswerKey } from '@/lib/question-paper/layout';
-import { makeQuestionPaper, type PaperReport, type Stage } from '@/lib/question-paper/pipeline';
+import {
+  makeQuestionPaper,
+  PaperError,
+  type PaperReport,
+  type Stage,
+} from '@/lib/question-paper/pipeline';
 import type { GenerateRequest } from '@/app/api/generate/route';
 import { v4 as uuid } from 'uuid';
 
@@ -53,21 +59,20 @@ async function askModel(body: GenerateRequest): Promise<string> {
   });
 
   if (!response.ok) {
-    let errorMsg = `Failed to generate question paper (${response.status})`;
-    try {
-      const error = await response.json();
-      errorMsg = error.error || errorMsg;
-    } catch {
-      // Response wasn't JSON (e.g. HTML error page from timeout)
-    }
-    throw new Error(errorMsg);
+    // The server's own words are for us, not for the teacher
+    console.error(`Question paper step failed (${response.status})`, await response.text());
+    throw new PaperError(
+      response.status === 504
+        ? 'This took too long. Please try again, or ask for fewer questions.'
+        : 'The app could not write the paper just now. Please try again in a minute.'
+    );
   }
 
   const data = await response.json();
-  if (!data.success || !data.content) {
-    throw new Error('Generation failed: No content returned');
+  if (typeof data.content !== 'string' || !data.content) {
+    throw new PaperError('The paper came back empty. Please try again.');
   }
-  return data.content as string;
+  return data.content;
 }
 
 // ── Row mapper ──────────────────────────────────────────────────────────────
@@ -232,8 +237,9 @@ export const questionPaperService = {
     const papers = await this.getBySubjectId(subjectId);
     return papers.flatMap((paper) => {
       try {
-        const sections = JSON.parse(paper.sections) as PaperSection[];
-        return sections.flatMap((s) => s.questions ?? []).filter((q) => q?.text);
+        return cleanSections(JSON.parse(paper.sections))
+          .flatMap((s) => s.questions)
+          .filter((q) => q.text);
       } catch {
         return []; // one unreadable old paper must not stop a new one
       }
@@ -295,7 +301,8 @@ export const questionPaperService = {
   },
 
   parsePaper(paper: QuestionPaper): QuestionPaperWithParsed {
-    const sections = JSON.parse(paper.sections) as PaperSection[];
+    const sections = cleanSections(JSON.parse(paper.sections));
+    const key = JSON.parse(paper.answerKey) as unknown;
     return {
       ...paper,
       parsedChapterIds: JSON.parse(paper.chapterIds) as string[],
@@ -303,7 +310,10 @@ export const questionPaperService = {
       // Worked out from the questions, so papers saved with a wrong key are right too.
       parsedAnswerKey: buildAnswerKey(
         sections,
-        JSON.parse(paper.answerKey) as Array<{ questionNumber: string; answer: string }>
+        (Array.isArray(key) ? key : []).map((a) => ({
+          questionNumber: toText(a?.questionNumber),
+          answer: toText(a?.answer),
+        }))
       ),
     };
   },

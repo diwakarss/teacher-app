@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, Suspense } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
@@ -44,11 +44,16 @@ function GenerateQuestionPaperContent() {
     };
   }, [loadClasses, clearPending, clearError]);
 
+  const [failedParams, setFailedParams] = useState<GenerateQuestionPaperParams | null>(null);
+
   const handleGenerate = async (params: GenerateQuestionPaperParams) => {
+    setFailedParams(null);
     try {
       await generateQuestionPaper(params);
       toast.success('Question paper generated');
     } catch {
+      setFailedParams(params);
+      window.scrollTo({ top: 0 }); // the message is above the form
       toast.error('Failed to generate question paper');
     }
   };
@@ -124,13 +129,14 @@ function GenerateQuestionPaperContent() {
         <Card className="mb-4 border-destructive">
           <CardContent className="flex items-center gap-3 p-4 text-destructive">
             <AlertCircle className="h-5 w-5" />
-            <span>{error}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={clearError}
-              className="ml-auto"
-            >
+            <span className="flex-1">{error}</span>
+            {failedParams && (
+              <Button size="sm" onClick={() => handleGenerate(failedParams)} disabled={generating}>
+                <RefreshCw className="mr-2 h-4 w-4" />
+                Try again
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={clearError}>
               Dismiss
             </Button>
           </CardContent>

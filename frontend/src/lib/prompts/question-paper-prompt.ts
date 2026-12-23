@@ -6,6 +6,7 @@
 // (Cambridge curriculum, Grades 2-4).
 // ---------------------------------------------------------------------------
 
+import { toQuestionList, toText } from '@/lib/question-paper/clean-reply';
 import { PICTURE_GUIDE } from '@/lib/question-paper/picture-guide';
 import { readChapter, teachingText } from '@/lib/question-paper/chapter-source';
 import { questionsNeeded } from '@/lib/question-paper/layout';
@@ -408,6 +409,12 @@ export function parseQuestionPaperResponse(response: string): QuestionPaperOutpu
     if (!jsonMatch) return null;
 
     const parsed = JSON.parse(jsonMatch[0]) as QuestionPaperOutput;
+    // Some replies wrap the paper once more, or give sections by letter
+    if (!parsed.sections) Object.assign(parsed, (parsed as { paper?: object }).paper);
+    if (parsed.sections && !Array.isArray(parsed.sections)) {
+      parsed.sections = Object.values(parsed.sections);
+    }
+    parsed.name = toText(parsed.name);
 
     // Validate required fields
     if (!parsed.name || !Array.isArray(parsed.sections)) {
@@ -415,27 +422,27 @@ export function parseQuestionPaperResponse(response: string): QuestionPaperOutpu
     }
 
     // Ensure answerKey exists (some models skip it)
-    if (!parsed.answerKey) {
+    if (!Array.isArray(parsed.answerKey)) {
       parsed.answerKey = [];
     }
+    parsed.sections = parsed.sections.map((s) => (s && typeof s === 'object' ? s : ({} as PaperSection)));
 
     // Normalize sections: ensure totalMarks is computed
     for (const section of parsed.sections) {
       if (!section.totalMarks && section.count && section.marksEach) {
         section.totalMarks = section.count * section.marksEach;
       }
-      // Ensure questions array exists
-      if (!section.questions) {
-        section.questions = [];
-      }
+      section.instructions = toText(section.instructions);
+      // One entry per question; the pipeline gives every field its right type
+      section.questions = toQuestionList(section.questions) as FlexibleQuestion[];
       // Normalize image fields on questions
       for (const q of section.questions) {
-        if (q.image) {
+        if (q.image && typeof q.image === 'object') {
           // Ensure required image fields exist
           if (!q.image.kind || !q.image.prompt) {
             delete (q as unknown as Record<string, unknown>).image;
           } else if (!q.image.alt) {
-            q.image.alt = q.image.prompt.slice(0, 100);
+            q.image.alt = toText(q.image.prompt).slice(0, 100);
           }
         }
       }
