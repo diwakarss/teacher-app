@@ -269,7 +269,8 @@ export function QuestionPaperForm({
             <Label htmlFor="subject">Subject</Label>
             <Select
               value={selectedSubjectId}
-              onValueChange={setSelectedSubjectId}
+              // The list can report "" while it fills; that must not undo the subject
+              onValueChange={(id) => id && setSelectedSubjectId(id)}
             >
               <SelectTrigger id="subject">
                 <SelectValue placeholder="Select subject" />

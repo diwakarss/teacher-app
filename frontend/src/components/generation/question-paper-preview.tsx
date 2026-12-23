@@ -455,7 +455,7 @@ export function QuestionPaperPreview({ paper }: QuestionPaperPreviewProps) {
               {normalizedPaper.sections.map((section, i) => (
                 <AccordionItem key={i} value={`section-${i}`}>
                   <AccordionTrigger>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span>{section.name}</span>
                       <Badge variant="secondary" className="ml-2">
                         {section.questions.length} questions

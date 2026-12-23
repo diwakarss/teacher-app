@@ -56,7 +56,7 @@ function neededWidth(blocks: ScratchBlock[], depth = 0): number {
 /** Top edge going right, with the notch the block above plugs into. */
 const topEdge = (x: number, y: number, right: number) => `M${x},${y} h12 l4,5 h14 l4,-5 H${right}`;
 /** Bottom edge going left, with the matching bump. */
-const bottomEdge = (x: number, y: number) => `H${x + 34} l-4,5 h-14 l-4,-5 H${x}`;
+const bottomEdge = (x: number) => `H${x + 34} l-4,5 h-14 l-4,-5 H${x}`;
 
 function draw(b: ScratchBlock, x: number, y: number, right: number, out: string[]): number {
   const text = (t: string, ty: number) =>
@@ -71,7 +71,7 @@ function draw(b: ScratchBlock, x: number, y: number, right: number, out: string[
   if (b.shape === 'hat') {
     const bottom = y + H + HAT;
     shape(
-      `M${x},${y + HAT} q45,${-HAT * 1.6} 90,0 H${right} V${bottom} ${bottomEdge(x, bottom)} Z`,
+      `M${x},${y + HAT} q45,${-HAT * 1.6} 90,0 H${right} V${bottom} ${bottomEdge(x)} Z`,
       TINT
     );
     text(b.text, y + HAT + 22);
@@ -79,7 +79,7 @@ function draw(b: ScratchBlock, x: number, y: number, right: number, out: string[
   }
   if (b.shape !== 'c_start') {
     const bottom = y + H;
-    const end = b.shape === 'cap' ? `H${x}` : bottomEdge(x, bottom);
+    const end = b.shape === 'cap' ? `H${x}` : bottomEdge(x);
     shape(`${topEdge(x, y, right)} V${bottom} ${end} Z`, '#fff');
     text(b.text, y + 23);
     return bottom;
@@ -92,10 +92,10 @@ function draw(b: ScratchBlock, x: number, y: number, right: number, out: string[
   const starts: number[] = [];
   mouths.forEach((mouth, i) => {
     starts.push(at);
-    d += ` V${at} ${bottomEdge(inner, at)} V${at + bodyHeight(mouth)} h12 l4,5 h14 l4,-5 H${right}`;
+    d += ` V${at} ${bottomEdge(inner)} V${at + bodyHeight(mouth)} h12 l4,5 h14 l4,-5 H${right}`;
     at += bodyHeight(mouth) + (i < mouths.length - 1 ? ARM + 8 : ARM);
   });
-  shape(`${d} V${at} ${bottomEdge(x, at)} Z`, TINT);
+  shape(`${d} V${at} ${bottomEdge(x)} Z`, TINT);
   text(b.text, y + 23);
   if (b.elseChildren) text('else', starts[1] - 9);
   mouths.forEach((mouth, i) =>

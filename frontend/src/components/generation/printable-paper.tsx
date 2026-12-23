@@ -225,6 +225,7 @@ const PRINT_CSS = `
 
   .question-marks {
     float: right;
+    padding-left: 10pt;
     font-size: 9pt;
     color: #444;
     font-style: italic;
@@ -404,9 +405,15 @@ const PRINT_CSS = `
     .screen-toolbar { display: none !important; }
     .print-root-wrapper { margin-top: 0; }
 
+    /* Real page margins, so a section that runs on to a second page keeps its top margin.
+       The page number comes from the printer's own count. */
     @page {
       size: A4 portrait;
-      margin: 0;
+      margin: 15mm 0 16mm;
+      @bottom-center {
+        content: "Page " counter(page);
+        font: 8.5pt 'Times New Roman', Times, serif;
+      }
     }
 
     body { background: #fff; }
@@ -414,10 +421,13 @@ const PRINT_CSS = `
 
     .paper-page {
       width: 210mm;
-      min-height: 297mm;
-      padding: 15mm 20mm 20mm 20mm;
+      min-height: 265mm;
+      padding: 0 20mm 10mm;
       page-break-after: always;
     }
+
+    .page-footer { bottom: 0; }
+    .page-num { visibility: hidden; }
 
     .paper-page:last-child {
       page-break-after: avoid;
@@ -678,7 +688,7 @@ function CoverPage({
       <div className="candidate-box">
         <div className="candidate-row">
           <div className="candidate-field">
-            <span className="candidate-label">Candidate's Name:</span>
+            <span className="candidate-label">Candidate&apos;s Name:</span>
             <span className="candidate-line" />
           </div>
         </div>
@@ -698,7 +708,7 @@ function CoverPage({
         </div>
         <div className="candidate-row" style={{ marginBottom: 0 }}>
           <div className="candidate-field">
-            <span className="candidate-label">Invigilator's Signature:</span>
+            <span className="candidate-label">Invigilator&apos;s Signature:</span>
             <span className="candidate-line" />
           </div>
         </div>
@@ -754,7 +764,7 @@ export function PrintablePaper({ paper, subjectName, className }: Props) {
 
             {sections.length > 1 && (
               <div className="page-footer">
-                <span>Page 1</span>
+                <span className="page-num">Page 1</span>
                 <span className="turn-over">Turn Over ▶</span>
               </div>
             )}
@@ -775,7 +785,7 @@ export function PrintablePaper({ paper, subjectName, className }: Props) {
                 />
 
                 <div className="page-footer">
-                  <span>Page {pageNum}</span>
+                  <span className="page-num">Page {pageNum}</span>
                   {!isLastPage && <span className="turn-over">Turn Over ▶</span>}
                   {isLastPage && <span style={{ fontWeight: 'bold' }}>— End of Paper —</span>}
                 </div>

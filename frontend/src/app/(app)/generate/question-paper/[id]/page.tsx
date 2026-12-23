@@ -229,7 +229,7 @@ export default function QuestionPaperDetailPage() {
 
   return (
     <div className="p-4">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Link href="/generate/question-paper">
             <Button variant="ghost" size="icon">
@@ -244,7 +244,7 @@ export default function QuestionPaperDetailPage() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="default"
             onClick={() => window.open(`/print/question-paper/${id}`, '_blank')}

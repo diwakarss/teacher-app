@@ -145,7 +145,10 @@ function renderQuestion(
   const marksLabel = `  (${q.marks} mark${q.marks !== 1 ? 's' : ''})`;
   const picture = imageMap.get(`${letter}${q.number}`);
 
+  // The question stays on one page with its picture, choices or table
   out.push(new Paragraph({
+    keepNext: true,
+    keepLines: true,
     spacing: { before: 100, after: 60 },
     children: [
       t(`${letter}${q.number}. `, true, 22),
@@ -158,6 +161,7 @@ function renderQuestion(
   if (picture) {
     out.push(new Paragraph({
       alignment: AlignmentType.CENTER,
+      keepNext: true,
       spacing: { before: 60, after: 60 },
       children: [imageRun(picture.bytes, Math.min(picture.width, 540))],
     }));
@@ -168,6 +172,7 @@ function renderQuestion(
     q.options.forEach((opt, i) => {
       out.push(new Paragraph({
         indent: { left: convertInchesToTwip(0.3) },
+        keepNext: i < q.options!.length - 1,
         spacing: { after: 40 },
         children: [t(`(${OPT_LETTERS[i]}) ${optionText(opt)}`)],
       }));
@@ -208,10 +213,13 @@ function renderQuestion(
 
   // Answer lines
   if (qType !== 'true_false' && q.answerLines && q.answerLines > 0) {
+    // Word joins paragraphs with the same border into one box; "between" draws every line
+    const rule = { style: BorderStyle.SINGLE, size: 4, color: '999999', space: 2 };
     for (let i = 0; i < q.answerLines; i++) {
       out.push(new Paragraph({
-        border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: '999999', space: 2 } },
-        spacing: { before: 60, after: 60 },
+        border: { bottom: rule, between: rule },
+        keepNext: i < q.answerLines - 1,
+        spacing: { before: 120, after: 60 },
         children: [t('')],
       }));
     }
@@ -346,12 +354,12 @@ export async function exportToDocx(input: ExportPaperInput): Promise<void> {
       rows: [new TableRow({ children: [new TableCell({
         shading: { type: ShadingType.SOLID, color: '1a1a1a' },
         borders: CELL_BORDERS_NONE,
-        children: [new Paragraph({ children: [t(section.name, true, 24, 'FFFFFF'), t(marksNote, false, 20, 'AAAAAA', true)] })],
+        children: [new Paragraph({ keepNext: true, children: [t(section.name, true, 24, 'FFFFFF'), t(marksNote, false, 20, 'AAAAAA', true)] })],
       })] })],
     }));
 
     if (section.instructions) {
-      children.push(new Paragraph({ spacing: { before: 60, after: 60 }, children: [t(section.instructions, false, 20, undefined, true)] }));
+      children.push(new Paragraph({ keepNext: true, spacing: { before: 60, after: 60 }, children: [t(section.instructions, false, 20, undefined, true)] }));
     }
 
     // Word bank (once per section)
@@ -359,6 +367,7 @@ export async function exportToDocx(input: ExportPaperInput): Promise<void> {
       const words = section.questions[0].options;
       children.push(new Paragraph({
         border: { top: BORDER_SOLID, bottom: BORDER_SOLID, left: BORDER_SOLID, right: BORDER_SOLID },
+        keepNext: true,
         spacing: { before: 60, after: 80 },
         children: [t('Word Bank: ', true, 20), t(words.join('    '), false, 20)],
       }));
@@ -369,12 +378,12 @@ export async function exportToDocx(input: ExportPaperInput): Promise<void> {
       children.push(...renderQuestion(q, letter, qType2, imageMap));
     }
 
-    children.push(spacer(120));
+    if (si < input.sections.length - 1) children.push(spacer(120));
   }
 
   // ── Answer Key ────────────────────────────────────────────────────────────
-  children.push(hr());
-  children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 120, after: 80 }, children: [t('Answer Key', true, 24)] }));
+  // Its own page, so the paper can be handed out without it
+  children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, pageBreakBefore: true, spacing: { before: 120, after: 80 }, children: [t('Answer Key', true, 24)] }));
   children.push(new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: TABLE_BORDERS_SOLID,
